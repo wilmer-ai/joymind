@@ -28,7 +28,8 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
           pnpm --filter @joymind/desktop exec node -e "require('electron')"
-          pnpm --filter @joymind/desktop exec electron-builder --win nsis --x64 -c.npmRebuild=false --publish never
+          # Quote the entire argument so PowerShell keeps the dotted config key intact.
+          pnpm --filter @joymind/desktop exec electron-builder --win nsis --x64 '-c.npmRebuild=false' --publish never
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @joymind/desktop exec node -e "require('electron')"
       - run: pnpm dist:cli

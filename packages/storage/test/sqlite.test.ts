@@ -144,8 +144,10 @@ describe('SqliteRunStore persistence', () => {
     const session=await store.createSession(ws.id,'Large');
     const run=createRunFixture(session.id,ws.id);
     await store.createRun(run);
-    const events=Array.from({length:1000},()=>({type:'delta',actor:'agent' as const,payload:{text:'hello'}}));
-    for(let i=0;i<100;i++)await store.commit(run.id,i,{},events);
+    // Exercise the sequence boundary across commits without timing 100 WAL flushes.
+    const events = Array.from({ length: 50_000 }, () => ({ type: 'delta', actor: 'agent' as const, payload: { text: 'hello' } }));
+    await store.commit(run.id, 0, {}, events);
+    await store.commit(run.id, 1, {}, events);
     const tail=store.tail(run.id);
     expect(tail).toHaveLength(200);
     expect(tail[0]?.seq).toBe(99801);

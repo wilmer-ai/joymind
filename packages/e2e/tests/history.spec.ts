@@ -140,8 +140,10 @@ test('opens a 100k-event history at the tail and pages backwards without replayi
   const run = await c.runtime.start({ workspacePath: dir, goal: 'Large history', agent: defaultAgent });
   for await (const event of c.runtime.events(run.id)) if (event.type === 'run.completed') break;
   let version = (await c.runtime.get(run.id)).version;
-  const page = Array.from({ length: 1000 }, () => ({ type: 'heartbeat', actor: 'system' as const, payload: {} }));
-  for (let i = 0; i < 100; i++) await c.store.commit(run.id, version++, {}, page);
+  // Batch fixture creation separately from the two 200-event reads under test.
+  const page = Array.from({ length: 50_000 }, () => ({ type: 'heartbeat', actor: 'system' as const, payload: {} }));
+  await c.store.commit(run.id, version++, {}, page);
+  await c.store.commit(run.id, version++, {}, page);
   await c.store.commit(run.id, version, {}, [
     { type: 'message.assistant.completed', actor: 'agent', payload: { content: 'Older page' } },
     ...page.slice(0, 200),
