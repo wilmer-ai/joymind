@@ -86,5 +86,9 @@
 | `474c895` Windows CI 源码，独立 E2E | 654 | 16 | 80 | 40 | 4.7 | 57 |
 | `474c895` Windows NSIS | 755 | 17 | 182 | 50 | 4.6 | 24 |
 | `474c895` macOS Intel 源码，独立 E2E | 1563 | 357 | 357 | 234 | 4.7 | 65 |
+| `a48b84b` [Windows 源码，独立 E2E](https://github.com/wilmer-ai/joymind/actions/runs/52322144975/job/161819344985) | 476 | 15 | 97 | 41 | 3.4 | 32 |
+| `a48b84b` [Windows NSIS](https://github.com/wilmer-ai/joymind/actions/runs/52322145107/job/161819346092) | 559 | 17 | 94 | 43 | 3.9 | 54 |
 
-常规开发机开启 `JOYMIND_PERF=1` 通过全部性能断言。托管虚拟机记录 P95 样本，未启用开发机 P95 断言。Windows 安装版两次持久化确认均超过 100 ms，首次反馈 P95 为 13～17 ms。macOS Intel 托管机的反馈和事件可见延迟均超过开发机目标。两项取消断言在本机和托管环境均强制执行。
+常规开发机开启 `JOYMIND_PERF=1` 通过全部性能断言。托管虚拟机记录 P95 样本，未启用开发机 P95 断言。Windows 安装版三次持久化确认 P95 为 94～182 ms，首次反馈 P95 为 13～17 ms。macOS Intel 托管机的反馈和事件可见延迟均超过开发机目标。两项取消断言在本机和托管环境均强制执行。
+
+`a48b84b` 只更新文档。[Windows 评测](https://github.com/wilmer-ai/joymind/actions/runs/52322144975/artifacts/18061541386)和[安装转录](https://github.com/wilmer-ai/joymind/actions/runs/52322145107/artifacts/18061476693)已下载并核对 GitHub 归档摘要，分别确认 26/26 和 17 条实际安装路径记录。该次 [macOS 作业](https://github.com/wilmer-ai/joymind/actions/runs/52322144975/job/161819345648)未分配到运行器，整组 CI 标为失败。双平台签收证据采用同一代码的 `474c895`。
