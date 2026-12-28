@@ -119,6 +119,9 @@ importers:
       electron-builder:
         specifier: latest
         version: 26.18.0(electron-builder-squirrel-windows@26.18.0)(supports-color@7.2.0)
+      esbuild:
+        specifier: 0.28.2
+        version: 0.28.2
       tsx:
         specifier: latest
         version: 4.23.15

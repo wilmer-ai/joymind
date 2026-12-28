@@ -1,6 +1,6 @@
 {
   "name": "joymind",
-  "version": "0.4.0",
+  "version": "0.5.0-rc.1",
   "private": true,
   "description": "Local-first, auditable agent tool with CLI and Electron desktop",
   "license": "MIT",
@@ -14,8 +14,14 @@
     "test": "pnpm build && pnpm -r --if-present test",
     "test:e2e": "pnpm build && pnpm --filter @joymind/e2e test",
     "eval": "pnpm --filter @joymind/evals eval",
+    "eval:live": "pnpm --filter @joymind/evals eval --live",
     "dev": "pnpm --filter @joymind/desktop dev",
-    "dist": "pnpm build && pnpm --filter @joymind/desktop dist"
+    "dist": "pnpm dist:dir",
+    "dist:dir": "pnpm build && pnpm --filter @joymind/desktop dist",
+    "dist:installer": "pnpm build && pnpm --filter @joymind/desktop dist:installer",
+    "dist:cli": "pnpm build && pnpm --filter @joymind/desktop dist:cli",
+    "release:check": "pnpm --filter @joymind/desktop exec tsx scripts/release.ts check",
+    "test:packaged": "pnpm --filter @joymind/e2e exec tsx packaged.ts"
   },
   "devDependencies": {
     "@eslint/js": "latest",

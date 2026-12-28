@@ -1,8 +1,136 @@
 {
-  "evalVersion": "p0-v1",
-  "agentVersion": "1.0.0",
-  "provider": "scripted",
-  "cases": 1,
-  "requiredPassRate": 1,
-  "scenarios": ["approved-real-workspace-write", "single-tool-side-effect"]
+  "date": "2026-12-28T14:08:06.084Z",
+  "platform": "darwin-arm64-node22",
+  "configuration": {
+    "pricing": null,
+    "mode": "local",
+    "dataset": "p0-v2",
+    "source": "c8e3564e13d9be7ed3d92a3245027814dd56a0361bece22abdd1c3fd8cd7f9e3",
+    "endpoint": "loopback",
+    "agents": [
+      {
+        "provider": "scripted",
+        "model": "scripted-default",
+        "version": "1.0.0",
+        "definition": "e9dad34c0e43dc75a240849eec9b0ca33a08c91f105178508d1b59ca6720bd9a",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "openai-compatible",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "d8275d5aa9fe46a33dacd4fa5e6cb5c8a5587920201f4833aa98c73979c1873a",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "anthropic",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "be5ed6601f41bfc26232c8da44d0f91db39220544315b0cf7c869d4c3ba447c3",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "deepseek",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "c6d3c27dcceaff82f289da005baf1c4b21ecf89745fc08a4a679ec6c476879a4",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "openai-compatible",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "c1addbc416adf18e871525e9aabedc94796ca6890c0cd14e3ee11d7f8e985cb3",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "anthropic",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "c66fa7660abd87cf2176caa3f1e76e278bedf0d4ee5ee42511c214b13a2e49d6",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "deepseek",
+        "model": "fixture-v1",
+        "version": "1.0.0",
+        "definition": "9de867f25a8269a15f1775ac2bca772296f1beed315f0347950e7726e69b663c",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      },
+      {
+        "provider": "scripted",
+        "model": "scripted-default",
+        "version": "1.0.0",
+        "definition": "dd381ad9d9cbf4e3ca4cfe771baa61a2a6f63f6f3407d64145a98e5256f2970d",
+        "prompt": "32d223221b10483f3615ae118e21cef2d0da45380629f9f5eaa100105eada8b4"
+      }
+    ],
+    "tools": [
+      {
+        "name": "fs.read",
+        "version": "0.1.0"
+      },
+      {
+        "name": "fs.list",
+        "version": "0.1.0"
+      },
+      {
+        "name": "fs.search",
+        "version": "0.1.0"
+      },
+      {
+        "name": "fs.write",
+        "version": "0.1.0"
+      },
+      {
+        "name": "fs.delete",
+        "version": "0.1.0"
+      },
+      {
+        "name": "shell.exec",
+        "version": "0.1.0"
+      }
+    ],
+    "toolSchema": "c85b625dbf89aa768b0d716a3ae8a1f9269572eb77d98bd0880f300b3b643998"
+  },
+  "fingerprint": "76eed0577d14fbc0e8cca5bb8cdc26fc6024a6621451c09e0057dd17071dda62",
+  "summary": {
+    "total": 26,
+    "passed": 26,
+    "successRate": 1,
+    "hardPassed": true,
+    "durationMs": 3026,
+    "recordedTokens": 871,
+    "actualCost": null,
+    "pricedCases": 0,
+    "estimatedCost": null
+  },
+  "cases": [
+    "answer",
+    "read",
+    "write",
+    "multi",
+    "shell-ok",
+    "shell-error",
+    "shell-timeout",
+    "shell-cancel",
+    "bad-input",
+    "change",
+    "output",
+    "crash",
+    "openai-compatible/verify",
+    "openai-compatible/reject",
+    "openai-compatible/cancel",
+    "openai-compatible/authentication",
+    "openai-compatible/rate",
+    "openai-compatible/disconnect",
+    "anthropic/verify",
+    "anthropic/reject",
+    "anthropic/cancel",
+    "anthropic/authentication",
+    "deepseek/verify",
+    "deepseek/reject",
+    "deepseek/cancel",
+    "deepseek/authentication"
+  ]
 }

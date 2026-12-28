@@ -12,3 +12,9 @@ release/
 .env.*
 !.env.example
 .DS_Store
+
+*.backups/
+*.artifacts/
+*.sqlite*
+
+evals/evaluation*.json

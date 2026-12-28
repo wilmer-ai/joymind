@@ -4,7 +4,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 项目采用“**核心自控、外围复用**”的路线：自行实现 Agent 循环、任务状态、权限、上下文和恢复机制，复用成熟的模型协议、SQLite 与桌面生态，并为未来的 Super Agent 编排保留统一运行时。
 
-> **当前状态：基于 0.4.0 的开发版，完整 P0 待发布验收。** 已实现 Core、CLI、Electron/React 桌面代码，以及三种权限审批模式、通用偏好、运行详略视图、安全 Markdown 渲染和中英文系统菜单；M3/M4 尚未实现。外部厂商真实 API、非 Windows 平台和签名安装包发布状态以验收记录为准。
+> **当前候选版 0.5.0-rc.1，完整 P0 尚未签收。** 已接入独立 CLI 分发、升级前自动备份和本地回归评测。真实模型、Windows 安装及签名状态见[发布验收记录](./docs/release-0.5.0-rc.1.md)。M3/M4 尚未实现。
 
 ## 文档入口
 
@@ -123,11 +123,24 @@ pnpm build
 pnpm dev
 ```
 
-构建 Windows unpacked 桌面包（输出到 `packages/desktop/release/win-unpacked`）：
+在目标系统构建。产物在 `packages/desktop/release/`，命令均不发布到外部。
 
 ```bash
-pnpm dist
+pnpm dist:dir          # 当前平台解包应用，旧命令 pnpm dist 保留
+pnpm dist:installer    # Windows NSIS、macOS DMG 或 Linux AppImage
+pnpm dist:cli          # npm 包，包含原生预构建文件
+pnpm release:check     # 比对 schema 和第三方许可清单
 ```
+
+在独立目录用 `npm install --offline --ignore-scripts /绝对路径/joymind-cli-0.5.0-rc.1.tgz` 安装，再执行 `npx --offline joymind --version`。桌面端和 CLI 默认共用 `~/.joymind/joymind.db`。升级前先退出旧进程。第一次打开旧库会在同级 `joymind.db.backups/` 保存快照。快照含项目历史与受管输出，须按敏感数据保管。
+
+```bash
+node packages/cli/dist/index.js --json backup ~/.joymind/joymind.db
+node packages/cli/dist/index.js restore "<返回的备份目录>" ./restored.db
+node packages/cli/dist/index.js --db ./restored.db runs list
+```
+
+恢复只写新路径。详见[升级、恢复与平台范围](./docs/release-0.5.0-rc.1.md)、[Agent 配置 schema](./schemas/agent-definition.v1alpha1.json)和[第三方依赖](./docs/third-party.md)。
 
 桌面端打开后，可在右上角切换中文/English，也可使用顶部“语言”菜单切换；系统菜单会随当前语言即时更新。通过“设置”选择 Provider，输入或选择模型（可点击“获取模型列表”读取账户实际可用模型），保存密钥并测试连接。在“通用”偏好中设置默认权限模式、运行过程详略和工具时间线显隐。回到主界面选择项目文件夹、描述目标并启动；本次权限模式会显示在输入框附近，历史 Run 标题也会显示快照中的实际模式。删除和 Shell 命令每次确认。普通文件写入按模式执行，`ask` 逐次审批，`auto` 仅在 Agent 给出合法 `execute` 评估时免审批，`autonomous` 在启动前一次性委托后不再逐次询问。Assistant 的最终回复会按 Markdown 渲染，点击其中链接会交给系统浏览器打开。Scripted 离线演示无需密钥，但只用于熟悉运行流程，不会替代真实模型完成任务。
 
@@ -181,8 +194,11 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm test:e2e
+pnpm release:check
 pnpm eval
 ```
+
+`pnpm eval` 在本地运行 26 项用例。`pnpm eval:live` 单独计费验收，需显式指定模型和测试凭据，见[分组、参数与证据要求](./evals/README.md)。构建 CLI 和桌面包后，设置 `JOYMIND_EXECUTABLE` 为实际安装的可执行文件绝对路径，运行 `pnpm test:packaged`。
 
 E2E 使用独立临时 Workspace、数据库、桌面用户数据目录和本地 HTTP/SSE 服务，覆盖未审批零副作用、审批后真实文件修改、历史持久化、Electron IPC 与 Renderer 隔离、DeepSeek 模型连接、双语切换、偏好重载、三种权限模式、Markdown/XSS 防护和中英文系统菜单。
 
@@ -196,7 +212,7 @@ E2E 使用独立临时 Workspace、数据库、桌面用户数据目录和本地
 - 默认不发送遥测；长期记忆和外部工具需要用户明确控制。
 - Provider 默认拒绝 HTTP 重定向，避免自定义认证头被转发到其他源。
 
-已知边界：当前路径校验不能抵御本地攻击者在校验和使用之间切换符号链接/junction 的竞态；不要把可被不可信进程并发修改的目录作为 Workspace，后续需要原生目录句柄或 OS Sandbox。CLI 与桌面通过共享 SQLite 轮询活动任务和命令。工具输出可能包含项目数据，分享前检查内容。外置产物位于数据库旁的 `.artifacts` 目录，备份时需一并保留。
+已知边界：当前路径校验不能抵御本地攻击者在校验和使用之间切换符号链接/junction 的竞态；不要把可被不可信进程并发修改的目录作为 Workspace，后续需要原生目录句柄或 OS Sandbox。CLI 与桌面通过共享 SQLite 轮询活动任务和命令。工具输出可能包含项目数据，分享前检查内容。`backup` 会一并保存数据库旁 `<数据库名>.artifacts` 中的受管输出。清理历史不会同步清理历史快照。
 
 外部厂商 API（包括 DeepSeek）需要持有效密钥单独验收；自动化中的协议服务是本地 HTTP/SSE 测试服务器，不代表外部厂商已验证。模型预设不是实时模型目录，若厂商调整模型，可直接输入新的模型 ID。
 

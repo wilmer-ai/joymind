@@ -63,7 +63,7 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
 }
 
 export { DefaultAgentRuntime } from '@joymind/core';
-export { MemoryRunStore, SqliteRunStore } from '@joymind/storage';
+export { backupDatabase, restoreDatabase, schemaVersion, MemoryRunStore, SqliteRunStore } from '@joymind/storage';
 export { AnthropicProvider, OpenAICompatibleProvider, ScriptedProvider } from '@joymind/providers';
 export { createBuiltinTools } from '@joymind/tools';
 export type JoymindRuntimeContext = Awaited<ReturnType<typeof createJoymindRuntime>>;

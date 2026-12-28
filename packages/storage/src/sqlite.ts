@@ -1,7 +1,8 @@
-import { mkdirSync, lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
+import { existsSync, mkdirSync, lstatSync, readFileSync, writeFileSync, unlinkSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import Database from 'better-sqlite3';
+import { inspectDatabase, snapshot, schemaVersion } from './backup.js';
 import { JoymindError } from '@joymind/core';
 import type {
   Approval,
@@ -234,6 +235,10 @@ const migrations: Migration[] = [
       CREATE TABLE inbox (run_id TEXT REFERENCES runs(id) ON DELETE CASCADE, id TEXT, body TEXT NOT NULL,
         token TEXT NOT NULL, expires INTEGER NOT NULL, error TEXT, PRIMARY KEY(run_id,id));`,
   },
+  {
+    version: 5,
+    sql: 'CREATE INDEX idx_runs_workspace_created ON runs(workspace_id, created_at DESC, id DESC); CREATE INDEX idx_runs_created ON runs(created_at DESC, id DESC);',
+  },
 ];
 
 function encodeJson(value: unknown): string {
@@ -348,13 +353,24 @@ export class SqliteRunStore implements RunStore {
   private readonly directory: string | undefined;
   private readonly outputs = new Map<string, string>();
 
+  readonly migrationBackup: string | undefined;
+
   constructor(filename = ':memory:') {
     this.directory = filename === ':memory:' ? undefined : resolve(filename) + '.artifacts';
+    const existing = this.directory && existsSync(filename);
+    if (existing && !lstatSync(filename).size) throw new Error('Empty existing database. Original retained.');
     this.db = new Database(filename);
-    this.db.pragma('journal_mode = WAL');
-    this.db.pragma('foreign_keys = ON');
-    this.db.pragma('busy_timeout = 5000');
-    this.migrate();
+    try {
+      this.db.pragma('busy_timeout = 5000');
+      this.db.pragma('foreign_keys = ON');
+      const version = this.db.transaction(() => inspectDatabase(this.db)).deferred();
+      if (existing && !version) throw new Error('Unrecognized existing database');
+      if (version < schemaVersion) this.migrationBackup = this.migrate(filename);
+      if (this.db.pragma('journal_mode', { simple: true }) !== 'wal') this.db.pragma('journal_mode = WAL');
+    } catch (error) {
+      this.db.close();
+      throw error;
+    }
   }
 
   async listWorkspaces() {
@@ -941,27 +957,28 @@ export class SqliteRunStore implements RunStore {
     }
   }
 
-  private migrate(): void {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS schema_migrations (
-        version INTEGER PRIMARY KEY,
-        applied_at TEXT NOT NULL
-      )
-    `);
-    const applied = new Set(
-      (this.db.prepare('SELECT version FROM schema_migrations').all() as Array<{ version: number }>).map((row) => row.version),
-    );
-    for (const migration of migrations) {
-      if (applied.has(migration.version)) continue;
-      this.db
-        .transaction(() => {
-          this.db.exec(migration.sql);
-          this.db
-            .prepare('INSERT INTO schema_migrations (version, applied_at) VALUES (?, ?)')
-            .run(migration.version, new Date().toISOString());
-        })
-        .immediate();
-    }
+  private migrate(filename: string) {
+    return this.db
+      .transaction(() => {
+        const from = inspectDatabase(this.db);
+        if (from === schemaVersion) return undefined;
+        const backup = from > 0 && this.directory ? snapshot(this.db, filename, from) : undefined;
+        try {
+          if (!from) this.db.exec('CREATE TABLE schema_migrations(version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL)');
+          for (const migration of migrations) {
+            if (migration.version <= from) continue;
+            this.db.exec(migration.sql);
+            this.db
+              .prepare('INSERT INTO schema_migrations(version,applied_at) VALUES (?,?)')
+              .run(migration.version, new Date().toISOString());
+          }
+          if (inspectDatabase(this.db) !== schemaVersion) throw new Error('Incomplete migration');
+          return backup;
+        } catch (error) {
+          throw new Error('Migration rolled back.' + (backup ? ' Backup: ' + backup : ''), { cause: error });
+        }
+      })
+      .immediate();
   }
 
   private requireWorkspace(id: string): WorkspaceRow {

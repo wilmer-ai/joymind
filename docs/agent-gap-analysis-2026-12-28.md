@@ -1,6 +1,6 @@
 # Joymind 0.4.0 未完成事项与同类 Agent 工具差距分析
 
-> 本文分析基线为 `134656a`。后续改进与本地验证见 [TASKS 开发记录](../TASKS.md#两批开发验收记录)。
+> 本文分析基线为 `134656a`。后续改进与本地验证见 [TASKS 开发记录](../TASKS.md#三批开发验收记录)。
 
 2026-12-28 · 本地 `main` · [134656a](https://github.com/wilmer-ai/joymind/commit/134656aa45a76eb915f64163e42b5673eb6c8581) · [建议任务、依赖和验收标准](./agent-backlog-2026-12-28.md)
 

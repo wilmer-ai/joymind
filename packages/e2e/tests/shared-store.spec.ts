@@ -1,8 +1,9 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { electron, cliEntry } from './entry.js';
 import { defaultAgent } from '@joymind/core';
 import { createJoymindRuntime } from '@joymind/runtime';
 
@@ -58,11 +59,9 @@ test('desktop leaves a live CLI owner alone and stops it within 500ms', async ()
     ]),
   );
   const dbPath = join(dir, 'test.db');
-  const cli = spawn(
-    process.execPath,
-    [resolve('../cli/dist/index.js'), '--json', '--db', dbPath, 'run', 'Live owner', '--workspace', dir],
-    { env: { ...process.env, JOYMIND_SCRIPT: script } },
-  );
+  const cli = spawn(process.execPath, [cliEntry, '--json', '--db', dbPath, 'run', 'Live owner', '--workspace', dir], {
+    env: { ...process.env, JOYMIND_SCRIPT: script },
+  });
   const done = new Promise<number | null>((resolve) => cli.once('exit', resolve));
   let output = '';
   cli.stdout.on('data', (b: Buffer) => {
@@ -101,11 +100,9 @@ test('only one runtime claims a CLI task after abrupt process death', async () =
   const script = join(dir, 'slow.json');
   await writeFile(script, JSON.stringify([[{ type: 'delay', delayMs: 25000 }]]));
   const dbPath = join(dir, 'test.db');
-  const cli = spawn(
-    process.execPath,
-    [resolve('../cli/dist/index.js'), '--json', '--db', dbPath, 'run', 'Crash owner', '--workspace', dir],
-    { env: { ...process.env, JOYMIND_SCRIPT: script } },
-  );
+  const cli = spawn(process.execPath, [cliEntry, '--json', '--db', dbPath, 'run', 'Crash owner', '--workspace', dir], {
+    env: { ...process.env, JOYMIND_SCRIPT: script },
+  });
   const closed = new Promise((resolve) => cli.once('exit', resolve));
   let output = '';
   cli.stdout.on('data', (b: Buffer) => {
@@ -128,3 +125,53 @@ test('only one runtime claims a CLI task after abrupt process death', async () =
     await b.close();
   }
 });
+
+const upgradeDir = process.env.JOYMIND_UPGRADE_DIR;
+if (upgradeDir)
+  test('installed application retains a prior version run and artifact on restart', async () => {
+    test.setTimeout(60000);
+    const exe = process.env.JOYMIND_EXECUTABLE;
+    const phase = process.env.JOYMIND_UPGRADE_PHASE;
+    if (!exe || !['seed', 'upgrade'].includes(phase ?? '')) throw new Error('Expected installation path and upgrade phase');
+    const data = join(upgradeDir, 'profile');
+    const db = join(upgradeDir, 'db');
+    const script = join(upgradeDir, 'script.json');
+    const seed = phase === 'seed';
+    if (seed) {
+      await mkdir(data, { recursive: true });
+      await writeFile(
+        join(data, 'preferences.json'),
+        JSON.stringify({ version: 1, locale: 'en-US', workspacePath: upgradeDir, provider: 'scripted', models: {}, baseUrls: {} }),
+      );
+      await writeFile(join(upgradeDir, 'sample.txt'), 'Y'.repeat(16000));
+      await writeFile(
+        script,
+        JSON.stringify([
+          [{ type: 'tool_call', call: { id: 'read', name: 'fs.read', arguments: { path: 'sample.txt' } } }],
+          [{ type: 'text_delta', text: 'Persisted result' }],
+        ]),
+      );
+    }
+    const expected = seed ? '0.4.0' : process.env.JOYMIND_UPGRADE_VERSION;
+    for (let i = 0; i < 2; i++) {
+      const app = await electron.launch({
+        executablePath: exe,
+        args: [],
+        env: { ...process.env, JOYMIND_USER_DATA: data, JOYMIND_DB: db, JOYMIND_SCRIPT: script },
+      });
+      try {
+        expect(await app.evaluate(({ app }) => app.getVersion())).toBe(expected);
+        const win = await app.firstWindow();
+        if (seed && !i) {
+          await win.getByLabel('Goal', { exact: true }).fill('Migration evidence');
+          await win.getByRole('button', { name: 'Start task' }).click();
+        } else await win.getByRole('button', { name: /Migration evidence/ }).click();
+        await expect(win.getByText('Persisted result', { exact: true })).toBeVisible();
+        await win.getByText(/View artifact/).click();
+        await expect(win.locator('.tool-content pre').filter({ hasText: 'output/' })).toContainText('YYYYYYY');
+      } finally {
+        await app.close();
+      }
+    }
+    if (!seed) expect((await readdir(db + '.backups')).filter((name) => name.startsWith('v4-'))).toHaveLength(1);
+  });

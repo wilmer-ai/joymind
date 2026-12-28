@@ -4,8 +4,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | 0.4.2 |
-| 对应 SPEC | JM-SPEC-001 0.4.2 |
+| 文档版本 | 0.5.0-rc.1 |
+| 对应 SPEC | JM-SPEC-001 0.5.0-rc.1 |
 | 当前阶段 | M2 多模型、权限模式、双语与发布验收 |
 | 目标 | 先交付可靠的单 Agent，再扩展桌面、Extension 和 Super Agent |
 
@@ -33,7 +33,7 @@
 
 任务 ID 不因拆分子任务而复用；新增任务使用下一个未占用编号。
 
-### 两批开发验收记录
+### 三批开发验收记录
 
 [路线与原始验收标准](./docs/agent-backlog-2026-12-28.md)及[差距调研](./docs/agent-gap-analysis-2026-12-28.md)保留基线 134656a。下表按可复查的本次证据更新，早期阶段状态不替代发布签收。
 
@@ -51,7 +51,7 @@
 
 本机 macOS arm64、Node 22.24、pnpm 11.22。冻结安装、build、lint、10 个包 typecheck、test、test:e2e 和 eval 通过。单测及集成共 116 项（core 3、app 5、storage 21、providers 28、tools 23、runtime 25、cli 1、desktop 10），另有 Electron/CLI E2E 7 项和 scripted 基线 1 项。R14、R16–R18 的真实账号、备份与安装发布门槛保持开放。
 
-#### 第二批 · R08–R13 · 2026-12-28
+#### 第二批 · R08–R13 · 2026-12-28 · `b08eb1f`
 
 | 编号 | 状态 | 本地验收与证据 |
 | --- | --- | --- |
@@ -79,6 +79,24 @@
 
 R14 与 R15 的外部账号和真实评测不计入本批。当前环境未配置两条协议和 DeepSeek 的验收凭据。窗口按估算处理，脱敏只覆盖已知值和模式，外置产物应与数据库一起备份。R01 仍需干净 Windows CI，完整 P0 仍由 JM-M2-008 签收。
 
+#### 第三批 · R14–R18 · 2026-12-28 · 0.5.0-rc.1
+
+Codex 在 `main` 开发。完整证据见[九项发布验收、平台与模型矩阵](./docs/release-0.5.0-rc.1.md)。R14、R17、R18 保留外部签收条件，当前版本未签收完整 P0。
+
+| 编号 | 状态 | 交付与验收 |
+| --- | --- | --- |
+| R14 · JM-M1-002/003/008 | in_progress | [真实 API 与回环评测](./evals/README.md)使用同一套写后回读、拒绝、流式取消和鉴权错误断言。CLI 仅授权新建 result.txt 一次，记录轮数、用量和脱敏检查。两种协议及 DeepSeek 本地通过。缺凭据时退出，三组真实证据待补 |
+| R15 · JM-M1-010 | done | [p0-v2](./evals/baseline.json) 26/26，强约束全过。脚本 12、兼容协议 6、Messages 4、DeepSeek 4。真实及本地分组，按指纹比较成功率、Token、耗时和有依据的费用。故障覆盖命令错误、超时、取消、参数错误、限流、断流、杀进程、拒绝后改目标及大输出恢复。真实模型结果归 R14 |
+| R16 · JM-M2-007 | done | [v5 迁移与恢复](./packages/storage/test/backup.test.ts)覆盖 WAL 一致快照、备份写入失败、DDL 中途回滚、事件顺序、权限默认、受管产物、拒绝覆盖与未来库、空库和损坏库。真实旧版 CLI 样本和两版 macOS 应用升级均验证 |
+| R17 · JM-M2-007、JM-X-003 | in_progress | [分发脚本](./packages/desktop/scripts/release.ts)、离线 npm CLI、[版本化 schema](./schemas/agent-definition.v1alpha1.json)、[许可](./docs/third-party.md)和路径校验已实现。macOS 解包与只读 DMG 内应用各通过 12 项 E2E，未签名。Windows NSIS 生命周期待跑 |
+| R18 · JM-M2-008、JM-X-001～004 | in_progress | 已复核九项门槛，更新 README、SPEC、任务、发布说明、安全、依赖与性能记录。还缺真实模型、Windows 安装及同一提交的托管 CI 结果 |
+
+**本机复验**　macOS 27.2.1 arm64、Node 22.24.0、pnpm 11.22.0。冻结安装、构建、lint、10 个包类型检查、release:check、test、test:e2e、eval 通过。136 项单元和集成测试（core 4、app 6、storage 30、providers 28、tools 23、runtime 31、cli 1、desktop 11、evals 2），另有 12 项 E2E。独立目录排除已有依赖及编译产物，复用 pnpm 包缓存再次验证。性能阈值开启时，源码冷启动、反馈、事件可见 P95 依次为 787、23、44 ms。
+
+**单独待验 · 真实 API 凭据**　分别使用专用 OpenAI 兼容端点、独立 Anthropic Messages 及 DeepSeek，按[真实组流程](./evals/README.md#真实-api-待验)记录模型 ID、实际 CLI 工作区修改与回读、拒绝、取消、错误分类、用量和脱敏，DeepSeek 验多轮。不得以协议模拟签收。
+
+**单独待验 · Windows 环境**　R01、R17、R18 需干净 Windows x64 CI、[候选版和历史版安装器生命周期](./.github/workflows/windows-installer.yml)、实际路径、签名状态、双向历史、跨进程取消、重启升级与卸载留档。全矩阵结果齐备后复核 R18。
+
 ### 当前实施状态
 
 | 任务 | 状态 | 证据或剩余事项 |
@@ -87,10 +105,10 @@ R14 与 R15 的外部账号和真实评测不计入本批。当前环境未配�
 | JM-M1-001/004/005/006/007/009 | done | Provider Contract、Context、工具安全、CLI 与真实 Workspace E2E 通过 |
 | JM-M1-002/003 | in_progress | 统一目录、DeepSeek 等 Provider 的本地真实 HTTP/SSE 测试通过；外部厂商 API smoke 待有效凭据 |
 | JM-M1-008 | in_progress | 完整闭环和恢复已验证；真实厂商驱动的文件修改仍待验收 |
-| JM-M1-010 | in_progress | 已有版本化基线和故障测试；需继续扩大真实任务评测集 |
+| JM-M1-010 | done | 版本化 p0-v2 与故障注入及比较门槛通过。真实模型验收另归 JM-M1-002/003/008 |
 | JM-M2-001/002/003/004/006 | done | IPC schema、reducer、桌面 E2E、写前 Diff、历史和控制验证通过 |
 | JM-M2-005 | done | 多 Provider 设置、连接测试、偏好持久化、异步 safeStorage 与 Windows 密钥生命周期 E2E |
-| JM-M2-007/008 | in_progress | Windows unpacked 包及打包后 E2E 已通过；安装器、迁移备份、外部 Provider 和完整发布验收待完成 |
+| JM-M2-007/008 | in_progress | 备份恢复、CLI、解包与 DMG 验证通过。Windows 安装器、真实 Provider 及完整发布签收待验 |
 | JM-M2-009/010 | done | Provider 目录与双语资源、设置中心、目录选择、偏好并发和重载 E2E |
 | JM-M2-011 | done | 官方模型调研、当前回退预设、在线列表/分页、Qwen 管理端点、GLM 降级与桌面获取 E2E |
 | JM-M2-012 | done | 三种权限模式、保留字段剥离、Run 迁移、通用偏好、运行详略、Markdown 消毒、中英文系统菜单及对应 E2E |

@@ -1,6 +1,6 @@
 {
   "name": "@joymind/core",
-  "version": "0.4.0",
+  "version": "0.5.0-rc.1",
   "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit", "test": "vitest run --exclude=dist/** --exclude=node_modules/**" },

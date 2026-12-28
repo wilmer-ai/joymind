@@ -1,10 +1,10 @@
 import { spawn } from 'node:child_process';
 import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { expect, test } from '@playwright/test';
 
-const cli = resolve('../../packages/cli/dist/index.js');
+import {cliEntry as cli} from './entry.js';
 
 async function execute(args: string[], env: NodeJS.ProcessEnv = {}) {
   const childEnv = { ...process.env, ...env };

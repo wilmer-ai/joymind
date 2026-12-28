@@ -79,7 +79,13 @@ function installLocalizedMenu(locale: MenuLocale): void {
           ? `Joymind ${app.getVersion()}\n本地优先、可审计的 Agent 工具。`
           : `Joymind ${app.getVersion()}\nA local-first, auditable agent tool.`;
       const owner = BrowserWindow.getFocusedWindow();
-      const options = { type: 'info' as const, title: 'Joymind', message };
+      const backup = context?.store.migrationBackup;
+      const options = {
+        type: 'info' as const,
+        title: 'Joymind',
+        message,
+        ...(backup ? { detail: (locale === 'zh-CN' ? '升级前的历史数据库备份\n' : 'Pre-upgrade history backup\n') + backup } : {}),
+      };
       if (owner) void dialog.showMessageBox(owner, options);
       else void dialog.showMessageBox(options);
     },
@@ -355,7 +361,7 @@ async function createWindow(): Promise<void> {
   window.webContents.on('will-navigate', (event) => event.preventDefault());
 
   const developmentUrl = process.env.JOYMIND_DEV_SERVER_URL;
-  if (developmentUrl) await window.loadURL(developmentUrl);
+  if (!app.isPackaged && developmentUrl) await window.loadURL(developmentUrl);
   else if (app.isPackaged) await window.loadFile(join(process.resourcesPath, 'app', 'index.html'));
   else await window.loadFile(join(import.meta.dirname, '..', '..', 'app', 'dist', 'index.html'));
 }

@@ -1,9 +1,11 @@
+import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { electron, cliEntry } from './entry.js';
 
 test('Electron runs a real approved workspace write without exposing Node to the renderer', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'joymind-desktop-e2e-'));
@@ -49,6 +51,13 @@ test('Electron runs a real approved workspace write without exposing Node to the
     expect(await window.locator('.markdown-content img, .markdown-content script').count()).toBe(0);
     expect(await window.evaluate(() => (window as unknown as Record<string, unknown>).__joymindXss)).toBeUndefined();
     expect(await readFile(join(workspace, 'desktop.txt'), 'utf8')).toBe('Desktop E2E passed');
+    const cli = (...args: string[]) => execFileSync(process.execPath, [cliEntry, '--json', ...args], { env, encoding: 'utf8' });
+    const database = join(directory, 'joymind.db');
+    expect(cli('--db', database, 'runs', 'list')).toContain('Create desktop.txt');
+    const backup = JSON.parse(cli('backup', database)) as { backup: string };
+    const destination = join(directory, 'restored.db');
+    cli('restore', backup.backup, destination);
+    expect(cli('--db', destination, 'runs', 'list')).toContain('Create desktop.txt');
     await expect(window.getByText('Diff', { exact: true })).toBeVisible();
   } finally {
     await application.close();

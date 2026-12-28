@@ -5,9 +5,17 @@ import { createInterface } from 'node:readline/promises';
 import { stderr, stdin, stdout } from 'node:process';
 import { resolve } from 'node:path';
 import { Command, Option, CommanderError } from 'commander';
-import { budgetSchema, selectAgent, redactText, normalizeError, type PermissionMode, type RunCommand, type RunEvent } from '@joymind/core';
+import {
+  budgetSchema,
+  selectAgent,
+  redactText,
+  normalizeError,
+  type PermissionMode,
+  type RunCommand,
+  type RunEvent,
+} from '@joymind/core';
 import { getProviderDefinition, probeTools, providerCatalog } from '@joymind/providers';
-import { createJoymindRuntime } from '@joymind/runtime';
+import { backupDatabase, restoreDatabase, createJoymindRuntime } from '@joymind/runtime';
 import { cliMessages, localeFromArguments, localizedStatus } from './i18n.js';
 
 interface GlobalOptions {
@@ -22,7 +30,7 @@ program.exitOverride();
 program
   .name('joymind')
   .description(messages.description)
-  .version('0.4.0')
+  .version('0.5.0-rc.1')
   .option('--db <path>', messages.dbOption)
   .option('--json', messages.jsonOption)
   .addOption(new Option('--locale <locale>', messages.localeOption).choices(['zh-CN', 'en-US']).default(locale));
@@ -37,11 +45,31 @@ async function withRuntime<T>(operation: (context: Awaited<ReturnType<typeof cre
     ...(options.db ? { dbPath: options.db === ':memory:' ? options.db : resolve(options.db) } : {}),
   });
   try {
+    if (context.store.migrationBackup)
+      stderr.write(
+        (locale === 'zh-CN' ? '升级前的历史数据库备份 ' : 'Pre-upgrade history backup ') + context.store.migrationBackup + '\n',
+      );
     return await operation(context);
   } finally {
     await context.close();
   }
 }
+
+program
+  .command('backup')
+  .argument('<database>')
+  .description('Snapshot an existing Joymind database and managed outputs')
+  .action((database: string) => {
+    print({ backup: backupDatabase(resolve(database)) }, program.opts<GlobalOptions>().json);
+  });
+program
+  .command('restore')
+  .argument('<backup-folder>')
+  .argument('<new-database>')
+  .description('Verify and restore to an unused path')
+  .action((folder: string, target: string) => {
+    print(restoreDatabase(resolve(folder), resolve(target)), program.opts<GlobalOptions>().json);
+  });
 
 program
   .command('run')

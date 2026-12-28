@@ -23,4 +23,10 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm test:e2e
-      - run: pnpm eval
+      - run: pnpm release:check
+      - run: pnpm eval --out evaluation.json
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: evaluation-${{ matrix.os }}
+          path: evals/evaluation.json

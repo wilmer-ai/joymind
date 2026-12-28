@@ -1,7 +1,8 @@
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { _electron as electron, expect, test } from '@playwright/test';
+import { expect, test } from '@playwright/test';
+import { electron } from './entry.js';
 import { defaultAgent } from '@joymind/core';
 import { createJoymindRuntime } from '@joymind/runtime';
 
