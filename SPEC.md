@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档编号 | JM-SPEC-001 |
 | 文档版本 | 0.5.0-rc.1 |
-| 状态 | R01–R18 本机验收已有记录，真实端点与 Windows 安装验收未完成 |
+| 状态 | Windows x64 CI 和 NSIS 安装验收已通过，完整 P0 仍需真实模型证据 |
 | 产品名称 | Joymind |
 | 技术路线 | TypeScript 全栈、React、Electron、SQLite、MCP |
 | 目标形态 | 本地优先的桌面 Agent 工具，同时提供 CLI |
@@ -391,7 +391,8 @@ queued
 
 ### 9.4 取消和超时
 
-- 用户取消后，UI 必须在 500 ms 内显示“正在取消”的反馈；该指标不包含强制终止外部进程所需时间。
+- 用户点击取消后，UI 必须在 500 ms 内显示“正在取消”或已取消终态。取消请求只关联目标 Run，等待期间禁用重复操作。
+- [跨进程验收](./packages/e2e/tests/shared-store.spec.ts)从实际点击事件计时，分别断言 UI 状态更新和活动 CLI 输出 `run.cancelled` 均小于 500 ms，另验最终状态与停止事件。单独记录自动化工具派发点击前的等待，强制终止外部进程的时间不计入 UI 指标。
 - Provider 请求和工具必须接收 `AbortSignal`。
 - 工具未响应协作式取消时，宿主可以终止其进程树。
 - 已产生副作用的工具不得因为取消而被静默标记为未执行。
@@ -1020,7 +1021,7 @@ export interface NormalizedError {
 
 在常规开发机、本地 SQLite、无模型网络耗时的条件下：
 
-- UI 本地命令反馈 P95 小于 100 ms。
+- UI 本地命令反馈 P95 小于 100 ms。启动时立即展示已提交目标与“正在启动”，收到持久化 Run 快照后才展示新任务的 ID、状态和控制按钮。启动期间禁止重复提交，保留用户另行输入的目标。分别记录首次可见反馈和持久化确认耗时，`JOYMIND_PERF=1` 下两者均须满足原阈值。
 - Run Event 从提交到本地 UI 可见 P95 小于 200 ms。
 - 10 万条 Event 的会话列表仍能分页查询，禁止一次性加载全部事件。
 - 工具输出有明确大小上限，避免长输出阻塞 Renderer。
@@ -1112,7 +1113,7 @@ P2 增加：
 
 ### 23.2 P0 发布门槛
 
-[候选版逐项证据与未签收条件](./docs/release-0.5.0-rc.1.md)。本地协议模拟、解包应用和安装器分别记录。完整签收要求真实模型和全新 Windows 环境。
+[候选版逐项证据与未签收条件](./docs/release-0.5.0-rc.1.md)。本地协议模拟、解包应用和安装器分别记录。0.5.0-rc.1 在 [`474c895`](https://github.com/wilmer-ai/joymind/commit/474c895a2be43791789bb59c172530c373d6adb4) 通过 [Windows 与 macOS CI](https://github.com/wilmer-ai/joymind/actions/runs/52320787466) 和 [Windows x64 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)。全新 Windows 环境的验证已完成，完整签收仍需真实 Provider 的外部调用证据。
 
 必须端到端验证：
 
@@ -1161,6 +1162,8 @@ pnpm eval
 - Windows、macOS、Linux 桌面安装包按验证进度发布。
 - `pnpm dist:dir` 生成解包应用，`pnpm dist:installer` 使用本机平台安装目标，`pnpm dist:cli` 生成带 Node 原生依赖的 npm tarball。均不自动发布。
 - `pnpm test:packaged` 从分发包离线安装 CLI，核对版本。桌面每次启动校验 `app.isPackaged`、实际可执行路径、版本和资源。缺少目标立即失败。安装器验收还要保留全新安装、重启、跨版本升级、卸载与签名状态记录。
+- GitHub Actions 在推送和拉取请求时执行 Windows 和 macOS 矩阵。默认使用 `macos-latest`。遇到 ARM 运行器容量不足时，推送的末次提交可加 `[macos-intel]`，改用 `macos-15-intel` 执行相同测试，单独记录架构。
+- Windows 安装验收可手动触发，或在推送到 `main` 的最后一条提交消息中加入 `[windows-installer]`。运行器必须是全新环境。验证两个版本安装时的 SHA-256、签名状态、实际启动路径与版本，分别检查安装后 CLI 互读和取消、跨版本重启、历史和受管输出、卸载后用户库保留。安装验收日志必须包含 Playwright 记录，未签名候选版不得标为已签名发布。
 - 版本化 [AgentDefinition JSON Schema](./schemas/agent-definition.v1alpha1.json) 从核心输入定义生成，随 CLI 与桌面包分发。Extension schema 属于 M3。
 - Release Notes、迁移说明和第三方许可声明。
 

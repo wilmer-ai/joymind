@@ -41,7 +41,7 @@
 
 | 编号 | 状态 | 交付与证据 |
 | --- | --- | --- |
-| R01 | in_progress | 已修复依赖声明生成顺序、E2E 和 evals 类型检查、系统菜单与 Electron 准备。macOS 全套通过，Windows 新矩阵待 CI 实跑 |
+| R01 | done | 已修复依赖声明生成顺序、E2E 和 evals 类型检查、系统菜单与 Electron 准备。macOS 已复验，干净 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52317816499/job/161804536116) 通过 |
 | R02 | done | 两条 HTTP/SSE 路径、6 个别名及冲突校验、auto 描述和历史剥离，见 providers/round-trip 与 runtime/safety |
 | R03 | done | 能力记录、连接与探测分离、Responses 限制和 DeepSeek 非思考路径。模拟服务通过，真实 API 另见 R14 |
 | R04 | done | 变更后重审、重复点击、过期写入、并发创建及删除前复核，见 runtime/safety 与 tools/fs |
@@ -77,25 +77,29 @@
 | 本地反馈 | 20 | 24 ms | <100 ms |
 | 事件到界面 | 20 | 48 ms | <200 ms |
 
-R14 与 R15 的外部账号和真实评测不计入本批。当前环境未配置两条协议和 DeepSeek 的验收凭据。窗口按估算处理，脱敏只覆盖已知值和模式，外置产物应与数据库一起备份。R01 仍需干净 Windows CI，完整 P0 仍由 JM-M2-008 签收。
+R14 与 R15 的外部账号和真实评测不计入本批。当前环境未配置两条协议和 DeepSeek 的验收凭据。窗口按估算处理，脱敏只覆盖已知值和模式，外置产物应与数据库一起备份。当时待验的 R01 已在第三批后的 Windows CI 补验，完整 P0 仍由 JM-M2-008 签收。
 
-#### 第三批 · R14–R18 · 2026-12-28 · 0.5.0-rc.1
+#### 第三批 · R14–R18 · 2026-12-28 · 0.5.0-rc.1 · `26d6703`
 
-Codex 在 `main` 开发。完整证据见[九项发布验收、平台与模型矩阵](./docs/release-0.5.0-rc.1.md)。R14、R17、R18 保留外部签收条件，当前版本未签收完整 P0。
+Codex 在 `main` 开发。完整证据见[九项发布验收、平台与模型矩阵](./docs/release-0.5.0-rc.1.md)。R01 与 R17 已补齐 Windows 证据。R14、R18 仍需真实 API 记录，当前版本未签收完整 P0。
 
 | 编号 | 状态 | 交付与验收 |
 | --- | --- | --- |
 | R14 · JM-M1-002/003/008 | in_progress | [真实 API 与回环评测](./evals/README.md)使用同一套写后回读、拒绝、流式取消和鉴权错误断言。CLI 仅授权新建 result.txt 一次，记录轮数、用量和脱敏检查。两种协议及 DeepSeek 本地通过。缺凭据时退出，三组真实证据待补 |
 | R15 · JM-M1-010 | done | [p0-v2](./evals/baseline.json) 26/26，强约束全过。脚本 12、兼容协议 6、Messages 4、DeepSeek 4。真实及本地分组，按指纹比较成功率、Token、耗时和有依据的费用。故障覆盖命令错误、超时、取消、参数错误、限流、断流、杀进程、拒绝后改目标及大输出恢复。真实模型结果归 R14 |
 | R16 · JM-M2-007 | done | [v5 迁移与恢复](./packages/storage/test/backup.test.ts)覆盖 WAL 一致快照、备份写入失败、DDL 中途回滚、事件顺序、权限默认、受管产物、拒绝覆盖与未来库、空库和损坏库。真实旧版 CLI 样本和两版 macOS 应用升级均验证 |
-| R17 · JM-M2-007、JM-X-003 | in_progress | [分发脚本](./packages/desktop/scripts/release.ts)、离线 npm CLI、[版本化 schema](./schemas/agent-definition.v1alpha1.json)、[许可](./docs/third-party.md)和路径校验已实现。macOS 解包与只读 DMG 内应用各通过 12 项 E2E，未签名。Windows NSIS 生命周期待跑 |
-| R18 · JM-M2-008、JM-X-001～004 | in_progress | 已复核九项门槛，更新 README、SPEC、任务、发布说明、安全、依赖与性能记录。还缺真实模型、Windows 安装及同一提交的托管 CI 结果 |
+| R17 · JM-M2-007、JM-X-003 | done | [分发脚本](./packages/desktop/scripts/release.ts)、离线 npm CLI、[版本化 schema](./schemas/agent-definition.v1alpha1.json)、[许可](./docs/third-party.md)和路径校验已实现。macOS 解包与只读 DMG 内应用各通过 12 项 E2E，未签名。Windows NSIS 全新安装、执行、跨版本升级、重启和卸载已通过 |
+| R18 · JM-M2-008、JM-X-001～004 | in_progress | 已复核九项门槛，更新 README、SPEC、任务、发布说明、安全、依赖与性能记录。同一提交的两平台 CI 和 Windows 安装验收已通过。真实模型相关的第 2～4 项仍待 R14 补证 |
 
-**本机复验**　macOS 27.2.1 arm64、Node 22.24.0、pnpm 11.22.0。冻结安装、构建、lint、10 个包类型检查、release:check、test、test:e2e、eval 通过。136 项单元和集成测试（core 4、app 6、storage 30、providers 28、tools 23、runtime 31、cli 1、desktop 11、evals 2），另有 12 项 E2E。独立目录排除已有依赖及编译产物，复用 pnpm 包缓存再次验证。性能阈值开启时，源码冷启动、反馈、事件可见 P95 依次为 787、23、44 ms。
+**第三批提交前本机复验**　macOS 27.2.1 arm64、Node 22.24.0、pnpm 11.22.0。冻结安装、构建、lint、10 个包类型检查、release:check、test、test:e2e、eval 通过。136 项单元和集成测试（core 4、app 6、storage 30、providers 28、tools 23、runtime 31、cli 1、desktop 11、evals 2），另有 12 项 E2E。独立目录排除已有依赖及编译产物，复用 pnpm 包缓存再次验证。性能阈值开启时，源码冷启动、反馈、事件可见 P95 依次为 787、23、44 ms。
 
 **单独待验 · 真实 API 凭据**　分别使用专用 OpenAI 兼容端点、独立 Anthropic Messages 及 DeepSeek，按[真实组流程](./evals/README.md#真实-api-待验)记录模型 ID、实际 CLI 工作区修改与回读、拒绝、取消、错误分类、用量和脱敏，DeepSeek 验多轮。不得以协议模拟签收。
 
-**单独待验 · Windows 环境**　R01、R17、R18 需干净 Windows x64 CI、[候选版和历史版安装器生命周期](./.github/workflows/windows-installer.yml)、实际路径、签名状态、双向历史、跨进程取消、重启升级与卸载留档。全矩阵结果齐备后复核 R18。
+**Windows x64 补验**　[Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52319514071/job/161810348368) 与 [NSIS 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52319514211/job/161810348352) 在 `d3e646f` 通过。新增终端审批、暂停恢复、输出与错误显示验证，安装版 13 项 E2E、旧版及升级后的两轮启动、历史与产物读取、卸载保留数据库均通过。转录已核对实际路径、版本、签名状态与 17 条启动记录。候选版未签名。
+
+**取消修复后本机复验**　`b732bcd` 在 macOS arm64 通过构建、lint、类型检查、136 项单元和集成测试、13 项 E2E、发布文件检查及 26/26 本地评测。开启 `JOYMIND_PERF=1`，冷启动、首次反馈、持久化确认和事件可见 P95 为 643、18、28、58 ms，点击取消到界面更新为 1.6 ms，到 CLI 取消事件为 67 ms。
+
+**同一提交的托管复验**　[`474c895`](https://github.com/wilmer-ai/joymind/commit/474c895a2be43791789bb59c172530c373d6adb4) 通过 [Windows x64](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755912)、[macOS Intel](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533) 和 [NSIS 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)。两平台各通过 136 项单元及集成测试、13 项 E2E、26/26 本地评测和发布文件校验，安装版另通过 13 项 E2E 及历史版、升级版重启验证。托管 ARM 运行器容量不足，本轮明确选用 Intel。未签名状态与真实 API 缺口见[发布验收记录](./docs/release-0.5.0-rc.1.md#windows-x64-安装验收)。
 
 ### 当前实施状态
 
@@ -108,7 +112,8 @@ Codex 在 `main` 开发。完整证据见[九项发布验收、平台与模型�
 | JM-M1-010 | done | 版本化 p0-v2 与故障注入及比较门槛通过。真实模型验收另归 JM-M1-002/003/008 |
 | JM-M2-001/002/003/004/006 | done | IPC schema、reducer、桌面 E2E、写前 Diff、历史和控制验证通过 |
 | JM-M2-005 | done | 多 Provider 设置、连接测试、偏好持久化、异步 safeStorage 与 Windows 密钥生命周期 E2E |
-| JM-M2-007/008 | in_progress | 备份恢复、CLI、解包与 DMG 验证通过。Windows 安装器、真实 Provider 及完整发布签收待验 |
+| JM-M2-007 | done | Windows x64 NSIS 安装、重启、升级、卸载及保留历史验证通过。CLI、备份恢复、macOS 解包与 DMG 已验证，候选版未签名 |
+| JM-M2-008 | in_progress | Windows 平台签收完成，真实 Provider 与完整 P0 仍待签收 |
 | JM-M2-009/010 | done | Provider 目录与双语资源、设置中心、目录选择、偏好并发和重载 E2E |
 | JM-M2-011 | done | 官方模型调研、当前回退预设、在线列表/分页、Qwen 管理端点、GLM 降级与桌面获取 E2E |
 | JM-M2-012 | done | 三种权限模式、保留字段剥离、Run 迁移、通用偏好、运行详略、Markdown 消毒、中英文系统菜单及对应 E2E |

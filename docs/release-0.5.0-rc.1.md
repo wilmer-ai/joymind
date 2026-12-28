@@ -1,36 +1,37 @@
 # Joymind 0.5.0-rc.1 发布说明与验收记录
 
-2026-12-28 · 起点 `b08eb1f` · 第三批 R14–R18 · **待验，未发布完整 P0**
+2026-12-28 · 起点 `b08eb1f` · 第三批 R14–R18 · **Windows 安装验收通过，真实 API 待验，未发布完整 P0**
 
 相对 0.4.0 新增可单独安装的 CLI、数据库升级快照和恢复命令、26 项本地任务评测及三个独立的真实 API 验收入口。三批任务的逐项状态见 [TASKS](../TASKS.md#三批开发验收记录)。本候选版未发布到 npm 或外部下载渠道。
 
 ## 九项发布验收
 
-| [SPEC `23.2](../SPEC.md#232-p0-发布门槛) | 本轮已验证 | 完整签收还缺什么 |
+| [SPEC 第 23.2 节](../SPEC.md#232-p0-发布门槛) | 本轮已验证 | 完整签收还缺什么 |
 | --- | --- | --- |
-| 1. Workspace 和 Session | [桌面](../packages/e2e/tests/history.spec.ts)创建、续问、删除与重载，保留工作文件 | Windows 安装环境复跑 |
+| 1. Workspace 和 Session | [桌面](../packages/e2e/tests/history.spec.ts)创建、续问、删除与重载，保留工作文件，已用 Windows 安装版复跑 | 已通过 |
 | 2. 两个独立 Provider 流式对话 | 两套 HTTP/SSE 协议、工具回传、后续回答、鉴权归类、取消、用量与脱敏 | 真实兼容端点、Anthropic Messages，另验 DeepSeek |
 | 3. 工具修改工作区 | [CLI 和桌面](../packages/e2e/tests/desktop.spec.ts)真实写盘，回环服务经实际 CLI 写入并回读 | 外部模型驱动的写后验证 |
-| 4. 未授权禁止写入 | [CLI](../packages/e2e/tests/cli.spec.ts)拒绝、单文件授权、过期审批、策略与拒绝零副作用 | 已安装版本和外部模型再验 |
-| 5. Diff、终端和错误 | [审批 Diff](../packages/e2e/tests/desktop.spec.ts)、[Shell 输出、退出码和超时](../packages/tools/src/shell.test.ts)、大输出回看 | Windows 安装环境复核显示 |
-| 6. 暂停、恢复、取消、重启 | Runtime 状态机，CLI 被杀后唯一接管，桌面取消活动 CLI，旧版和候选版各启动两次 | Windows 进程树、实际重启与升级 |
-| 7. 桌面与 CLI 共享历史 | 独立 npm 包读桌面写入并备份恢复，桌面读 CLI 活动任务并取消 | Windows NSIS 安装目录的双向证据 |
-| 8. 升级保留历史 | v1、原始 v3、v4、WAL、产物、故障回滚、拒绝新库与损坏库，[存储验证](../packages/storage/test/backup.test.ts)和两版 macOS 应用实测 | Windows 安装升级和卸载后保留数据 |
-| 9. 构建与自动化 | macOS 本机及独立目录冻结安装、构建、检查、测试与评测通过 | 同一提交的托管 CI 矩阵和 Windows 生命周期记录 |
+| 4. 未授权禁止写入 | [CLI](../packages/e2e/tests/cli.spec.ts)拒绝、单文件授权、过期审批、策略与拒绝零副作用 | 外部模型拒绝与审批验证 |
+| 5. Diff、终端和错误 | [审批 Diff](../packages/e2e/tests/desktop.spec.ts)、[Shell 超时](../packages/tools/src/shell.test.ts)、[暂停审批、终端输出、退出码和失败提示](../packages/e2e/tests/history.spec.ts)、大输出回看 | Windows 安装环境已通过 |
+| 6. 暂停、恢复、取消、重启 | Runtime 状态机，CLI 被杀后唯一接管，桌面取消活动 CLI，旧版和候选版各启动两次 | Windows 进程树、应用重启和升级已通过 |
+| 7. 桌面与 CLI 共享历史 | 独立 npm 包读桌面写入并备份恢复，桌面读 CLI 活动任务并取消 | 已在 Windows NSIS 安装目录通过 |
+| 8. 升级保留历史 | v1、原始 v3、v4、WAL、产物、故障回滚、拒绝新库与损坏库，[存储验证](../packages/storage/test/backup.test.ts)和两版 macOS 应用实测 | Windows 升级和卸载后历史保留已通过 |
+| 9. 构建与自动化 | macOS 本机及独立目录冻结安装、构建、检查、测试与评测通过 | [同一提交 CI 矩阵](https://github.com/wilmer-ai/joymind/actions/runs/52320787466)及 [Windows 安装生命周期](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)已通过 |
 
 ## 平台和模型矩阵
 
 | 目标 | 证据 | 范围限制 |
 | --- | --- | --- |
 | macOS 27.2.1 arm64、Apple M4 | Node 22.24.0、pnpm 11.22.0、Electron 45.2.3。源码、解包应用、只读挂载 DMG 内应用分别通过 12 项 E2E。镜像通过 `hdiutil verify` | 未签名、未公证，未做 Gatekeeper 或全新 Mac 安装签收 |
-| Windows x64 | 已提供 [CI](../.github/workflows/ci.yml)、[安装器工作流](../.github/workflows/windows-installer.yml)与[脚本](../scripts/windows-acceptance.ps1) | 本机无 Windows。以前的解包记录不计入本版。未验证 Authenticode |
-| Linux 及其他架构 | 只保留构建目标 | 未构建、未验收 |
+| macOS 15 Intel | [GitHub 托管源码验证](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533)，136 项单元及集成测试、13 项 E2E 和 26 项评测通过 | 未在 Intel 上验收 DMG |
+| Windows x64 | GitHub 托管 Windows Server 2025，用 NSIS 安装并执行 0.4.0 与 0.5.0-rc.1，覆盖实际 CLI、桌面、重启、升级与卸载。见[验收记录](#windows-x64-安装验收) | Authenticode 返回 `NotSigned`。未签名，未验证面向公众分发的信誉或签名 |
+| Linux 及其他未测架构 | 只保留构建目标 | 未构建、未验收 |
 | scripted-default | 12/12，含实际命令、崩溃、参数错误、拒绝和大输出 | 确定性输入 |
 | fixture-v1 | 兼容端点 6/6、Anthropic 4/4、DeepSeek 4/4 | 本机回环服务，无外部模型质量结论 |
 | 真实 OpenAI 兼容、Anthropic、DeepSeek | [验收入口](../evals/README.md) | 无验收凭据，模型 ID、Token 和账单待填 |
 | 其他目录模型 | 保留既有目录和协议覆盖 | 本轮无外部验证，目录不代表工具能力 |
 
-### 自动化、性能与安全
+### 首轮本机自动化、性能与安全
 
 - `pnpm build`、`lint`、`typecheck`、`release:check`、`test`、`test:e2e`、`eval`。136 项单元和集成测试通过，另有 12 项 E2E。`test` 已含 E2E，独立复跑不重复计数。干净目录排除 node_modules、dist 和 release，离线冻结安装复用 pnpm 包缓存。
 - 本地 `p0-v2` 26/26，强约束通过。一次同配置复跑较基线成功率差 0、记录 Token 差 0，合计 871 个模拟 Token，耗时 2757 ms 对 3026 ms。真实账单与估算均未知。基线只用于同配置回归。
@@ -45,12 +46,45 @@
 3. 若失败，保留原库及其侧文件。排查空间、权限、损坏或版本错误。仅从可信完整快照执行 `joymind restore <快照目录> <空闲新路径>`。目标文件系统需支持硬链接。恢复到新路径后设置 `JOYMIND_DB`，用对应版本核对历史、事件序号和产物内容。旧库回退请使用升级前快照和匹配旧版，交给新程序打开会再升级。禁止在同一库上混跑或直接用旧程序降级。
 4. 恢复历史不会还原用户工作区、偏好或凭据，也不会包含快照之后的新 Run。快照不加密且独立保留，删除会话后仍需单独管理备份。故障测试使用 `134656a` 的 [v3 样本](../packages/storage/test/fixtures/v3.sql)。另用 `b08eb1f` 的 0.4.0 解包应用实际生成 v4 任务和长输出，升级后两次重启检查均可读，只有一份自动快照。
 
-## 待验一 · 真实 API 凭据
+## 待验 · 真实 API 凭据
 
 使用有额度上限的独立测试账户分别执行[三组命令](../evals/README.md#真实-api-待验)。逐组保留版本、平台、模型、端点摘要、写后验证、拒绝、取消、鉴权错误、实际用量和脱敏检查。每组须 4/4，DeepSeek 另确认多轮工具回传。对比上一次同配置真实报告，有账单时另记来源。禁止提交原始对话或凭据。
 
-## 待验二 · Windows 环境
+## Windows x64 安装验收
 
-在包含 `b08eb1f` 的同一提交历史上手动启动 Windows installer acceptance，使用一次性全新 Windows x64 运行器。工作流构建历史版与候选版 NSIS，记录 SHA-256 和签名状态。先静默安装候选版，跑 `test:packaged` 后卸载，再安装 0.4.0、创建含大输出的历史、重启、升级到候选版、重启并卸载。核对用户库保留，归档 `windows-acceptance.log` 和对应 CI 的评测报告。
+使用 [CI](../.github/workflows/ci.yml) 和 [Windows installer acceptance](../.github/workflows/windows-installer.yml)。可从 Actions 手动启动安装工作流，也可在 `main` 推送的最后一次提交消息中包含 `[windows-installer]`。以同一提交的作业结论为准，检查安装步骤是否执行。测试不会向发布渠道上传安装程序。
 
-逐次检查 `app.getPath('exe')`、`app.isPackaged`、实际版本和 CLI 安装路径。另在交互式 Windows 会话检查系统密钥、权限对话框、终端与错误显示、取消与进程树清理。验收前不声明 Windows 可发布。发布签名、公证和对外上传均未执行。
+**同一提交复验**　[`474c895`](https://github.com/wilmer-ai/joymind/commit/474c895a2be43791789bb59c172530c373d6adb4) 的 [Windows x64](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755912)、[macOS 15 Intel](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533) 和 [NSIS 安装生命周期](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)均通过。源码矩阵每个平台执行冻结安装、构建、lint、10 个包类型检查、136 项单元和集成测试、13 项 E2E 及独立复跑、发布检查和 26 项评测。两份评测 JSON 均匹配 `p0-v2`，强约束全过。安装转录另验证 13 项 E2E、两次旧版启动和两次升级后启动。
+
+| 现场问题 | 修复与复验 |
+| --- | --- |
+| [首次 Windows 测试](https://github.com/wilmer-ai/joymind/actions/runs/52316861374/job/161801220750)和[第二次测试](https://github.com/wilmer-ai/joymind/actions/runs/52317140650/job/161802211489)中，10 万事件用例分别耗时 64.6 s、38.1 s，超出 30 s | `245daa7` 将存储和界面用例的准备工作从 100 次提交改为 2 次各 5 万条，保留总量、分页、重连和超时门槛。首次修复后存储用例用时 3.1 s |
+| [旧版安装器构建](https://github.com/wilmer-ai/joymind/actions/runs/52317140688/job/161802211173)将配置值当成了文件名 | PowerShell 会拆分带点参数。引用完整 `-c.npmRebuild=false` 后成功生成历史版本 NSIS |
+| [首次通过的安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52317816359)中，实际启动路径只在在线日志中可见 | `a466417` 让 PowerShell 同步记录 Playwright 输出，工作流检查转录中的安装路径、版本和 CLI 记录。首次运行的旧归档仅保留哈希、签名和生命周期摘要 |
+| 托管机首次复验时，安装版从点击到持久化标题的 P95 为 123 ms | 立即显示待启动目标，收到正式快照才提供任务控制。跳过未改变的偏好写入。保留持久化耗时和原本机断言，单列即时反馈耗时 |
+| [macOS ARM 作业](https://github.com/wilmer-ai/joymind/actions/runs/52317816499/job/161804535566)排队后因托管容量不足被取消 | `474c895` 保留默认 `macos-latest`，允许推送时用 `[macos-intel]` 明确选择 Intel 运行器，Windows 和两平台的检查步骤不变 |
+| [macOS 取消测试](https://github.com/wilmer-ai/joymind/actions/runs/52319181595/job/161809213397)曾测得 663 ms，混入点击前的自动等待和轮询延时 | `b732bcd` 增加即时取消提示，分别测量点击事件到界面更新、到 CLI 取消事件的延迟。保留真实点击、500 ms 上限和最终停止断言 |
+| 终端错误显示原先要手工复核 | `d3e646f` 增加审批中暂停、恢复、批准前无写入、批准后只执行一次、stdout、stderr、退出 7 和可见错误断言 |
+
+首次全新 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52317816499/job/161804536116) 日志确认 pnpm 缓存未命中，使用冻结锁文件安装，构建、lint、类型检查、136 项单元及集成测试、12 项 E2E、发布文件检查和 26 项评测通过。后续新增终端用例，独立复跑不重复计数。
+
+[Windows 安装版终端测试](https://github.com/wilmer-ai/joymind/actions/runs/52319514211/job/161810348352)在 `d3e646f` 通过。`windows-acceptance` 归档含 17 条安装目录启动记录。核对的方法如下。
+
+1. 在全新 Windows x64 运行器上安装候选版，核对安装器和已安装 EXE 的 SHA-256、安装器签名状态、实际路径及版本。CLI 从本次生成的 npm 包离线安装。执行 13 项 E2E，覆盖双向读取历史、审批、取消、崩溃恢复与 10 万条事件分页，然后卸载。
+2. 安装 `b08eb1f` 构建的 0.4.0（v4），启动两次，创建并重新打开会话与长输出。覆盖安装 0.5.0-rc.1（v5），再启动两次，检查旧会话、受管输出可读且仅有一份 v4 自动备份。卸载后验证程序已移除、历史库仍存在。
+3. 将所有启动记录中的路径与 `%LOCALAPPDATA%\Programs\Joymind\Joymind.exe` 比对。确认两次安装的候选版安装器摘要一致，两个版本的安装器签名状态均为 `NotSigned`。归档仅含转录，未发布安装程序。
+
+### 取消与性能复验
+
+`b732bcd` 的 [Windows 源码测试](https://github.com/wilmer-ai/joymind/actions/runs/52320222589/job/161812771710)和 [NSIS 安装测试](https://github.com/wilmer-ai/joymind/actions/runs/52320222588/job/161812771474)均通过。下表单位为毫秒。冷启动取 5 次的 P95，首次反馈、持久化确认与事件可见分别取 20 次的 P95。取消两列为单次实际点击后的观测值。
+
+| 环境 | 冷启动 | 首次反馈 | 持久化确认 | 事件可见 | 取消 UI | CLI 取消事件 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 本机 macOS arm64 | 643 | 18 | 28 | 58 | 1.6 | 67 |
+| Windows CI 源码，独立 E2E | 438 | 15 | 96 | 42 | 3.3 | 20 |
+| Windows NSIS | 554 | 13 | 101 | 43 | 3.3 | 27 |
+| `474c895` Windows CI 源码，独立 E2E | 654 | 16 | 80 | 40 | 4.7 | 57 |
+| `474c895` Windows NSIS | 755 | 17 | 182 | 50 | 4.6 | 24 |
+| `474c895` macOS Intel 源码，独立 E2E | 1563 | 357 | 357 | 234 | 4.7 | 65 |
+
+常规开发机开启 `JOYMIND_PERF=1` 通过全部性能断言。托管虚拟机记录 P95 样本，未启用开发机 P95 断言。Windows 安装版两次持久化确认均超过 100 ms，首次反馈 P95 为 13～17 ms。macOS Intel 托管机的反馈和事件可见延迟均超过开发机目标。两项取消断言在本机和托管环境均强制执行。
