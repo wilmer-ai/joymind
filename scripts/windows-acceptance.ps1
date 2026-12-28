@@ -26,12 +26,15 @@ function Uninstall-JoymindCandidate {
 }
 function Test-JoymindHistory([string]$phase) {
   $env:JOYMIND_UPGRADE_PHASE = $phase
-  pnpm --filter @joymind/e2e exec playwright test shared-store.spec.ts -g 'installed application'
+  # Native stdout bypasses Start-Transcript unless PowerShell writes it to the host.
+  pnpm --filter @joymind/e2e exec playwright test shared-store.spec.ts -g 'installed application' | ForEach-Object { Write-Host $_ }
+  if ($LASTEXITCODE -ne 0) { throw "History verification failed during $phase" }
 }
 $history = $env:JOYMIND_UPGRADE_DIR
 Remove-Item Env:JOYMIND_UPGRADE_DIR
 Invoke-JoymindInstaller $candidate
-pnpm test:packaged
+pnpm test:packaged | ForEach-Object { Write-Host $_ }
+if ($LASTEXITCODE -ne 0) { throw 'Packaged E2E failed' }
 Uninstall-JoymindCandidate
 $env:JOYMIND_UPGRADE_DIR = $history
 Invoke-JoymindInstaller $previous

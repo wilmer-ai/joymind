@@ -65,6 +65,7 @@ test('measure fresh profiles, local feedback and committed event visibility', as
   test.setTimeout(90000);
   const cold: number[] = [],
     feedback: number[] = [],
+    confirmed: number[] = [],
     delivery: number[] = [];
   for (let i = 0; i < 5; i++) {
     const { dir, launch } = await prepare(
@@ -100,12 +101,18 @@ test('measure fresh profiles, local feedback and committed event visibility', as
                 requestAnimationFrame(check);
               });
             }
-            const shown = await frame('.run-heading h2', 'Measure-' + k);
-            return { local: shown - started, final: await frame('.message-assistant .message-body', 'Visible-' + k) };
+            // Keep timing the persisted snapshot even when the pending UI is visible.
+            const [shown, snapshot, final] = await Promise.all([
+              frame('.run-heading h2', 'Measure-' + k),
+              frame('[data-run-id] .run-heading h2', 'Measure-' + k),
+              frame('.message-assistant .message-body', 'Visible-' + k),
+            ]);
+            return { local: shown - started, confirmed: snapshot - started, final };
           }, k);
           const run = (await reader.runtime.listRuns(1))[0]!;
           const event = reader.store.tail(run.id).find((e) => e.type === 'message.assistant.delta')!;
           feedback.push(result.local);
+          confirmed.push(result.confirmed);
           delivery.push(result.final - Date.parse(event.occurredAt));
         }
       } finally {
@@ -121,6 +128,7 @@ test('measure fresh profiles, local feedback and committed event visibility', as
     JSON.stringify({
       cold: p95(cold),
       feedback: p95(feedback),
+      confirmed: p95(confirmed),
       delivery: p95(delivery),
       samples: [cold.length, feedback.length, delivery.length],
     }),
@@ -129,6 +137,7 @@ test('measure fresh profiles, local feedback and committed event visibility', as
   if (process.env.JOYMIND_PERF === '1') {
     expect(p95(cold)).toBeLessThan(3000);
     expect(p95(feedback)).toBeLessThan(100);
+    expect(p95(confirmed)).toBeLessThan(100);
     expect(p95(delivery)).toBeLessThan(200);
   }
 });

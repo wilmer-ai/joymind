@@ -262,13 +262,20 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     agent.spec.model = { provider: input.provider, model: input.model };
     agent.spec.permissions.mode = input.permissionMode;
     const saved = await preferences.get();
-    await preferences.save({
-      ...saved,
-      workspacePath: input.workspacePath,
-      provider: input.provider,
-      permissionMode: input.permissionMode,
-      models: { ...saved.models, [input.provider]: input.model },
-    });
+    if (
+      saved.workspacePath !== input.workspacePath ||
+      saved.provider !== input.provider ||
+      saved.permissionMode !== input.permissionMode ||
+      saved.models[input.provider] !== input.model
+    ) {
+      await preferences.save({
+        ...saved,
+        workspacePath: input.workspacePath,
+        provider: input.provider,
+        permissionMode: input.permissionMode,
+        models: { ...saved.models, [input.provider]: input.model },
+      });
+    }
     return runtimeContext.runtime.start({
       workspacePath: input.workspacePath,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),

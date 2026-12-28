@@ -281,7 +281,7 @@ function RunDetails({
     );
 
   return (
-    <section className="run-details" aria-live="polite">
+    <section className="run-details" aria-live="polite" data-run-id={snapshot.id}>
       <header className="run-header">
         <div className="run-heading">
           <div className="run-meta">
@@ -440,7 +440,8 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     model: scriptedDefinition.defaultModel,
     permissionMode: 'ask',
   });
-  const [starting, setStarting] = useState(false);
+  const [startingGoal, setStartingGoal] = useState('');
+  const starting = startingGoal.length > 0;
   const [selecting, setSelecting] = useState(false);
   const [commandBusy, setCommandBusy] = useState(false);
   const [globalError, setGlobalError] = useState('');
@@ -648,7 +649,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
 
   async function startRun(event?: FormEvent) {
     event?.preventDefault();
-    if (responsesOnly || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()) return;
+    if (starting || responsesOnly || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()) return;
     if (needsConfiguration) {
       setGlobalError(t.setupHint);
       setSettingsOpen(true);
@@ -656,7 +657,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     }
     if (form.permissionMode === 'autonomous' && !delegated) return;
     setDelegated(false);
-    setStarting(true);
+    setStartingGoal(form.goal.trim());
     setGlobalError('');
     try {
       const snapshot = await bridge.startRun({
@@ -672,12 +673,12 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
       dispatch({ type: 'snapshot', snapshot });
       if (folder && folder !== snapshot.workspaceId) setFolder(snapshot.workspaceId);
       dispatch({ type: 'select', runId: snapshot.id });
-      setForm((previous) => ({ ...previous, goal: '' }));
+      setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
       void refreshHistory();
     } catch (cause) {
       setGlobalError(errorMessage(cause, t.operationFailed));
     } finally {
-      setStarting(false);
+      setStartingGoal('');
     }
   }
 
@@ -1057,7 +1058,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             </button>
           </section>
         )}
-        {selectedRun?.snapshot && (
+        {!starting && selectedRun?.snapshot && (
           <div className="history-actions">
             <button className="button secondary" onClick={() => chooseSession(selectedRun.snapshot!.sessionId)}>
               {zh ? '继续此会话' : 'Continue session'}
@@ -1099,18 +1100,29 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             <pre>{report}</pre>
           </section>
         )}
-        <RunDetails
-          run={selectedRun}
-          busy={commandBusy}
-          preferences={preferences}
-          onOpenLink={(url) => {
-            void bridge.openExternal(url).catch((cause: unknown) => setGlobalError(errorMessage(cause, t.operationFailed)));
-          }}
-          onCommand={(command) => void sendCommand(command)}
-          onConfigure={() => setSettingsOpen(true)}
-          onDemo={() => chooseProvider('scripted')}
-          onExample={(goal) => setForm((previous) => ({ ...previous, goal }))}
-        />
+        {starting ? (
+          <section className="run-details" role="status" aria-busy="true">
+            <header className="run-header">
+              <div className="run-heading">
+                <div className="run-meta">{t.starting}</div>
+                <h2>{startingGoal}</h2>
+              </div>
+            </header>
+          </section>
+        ) : (
+          <RunDetails
+            run={selectedRun}
+            busy={commandBusy}
+            preferences={preferences}
+            onOpenLink={(url) => {
+              void bridge.openExternal(url).catch((cause: unknown) => setGlobalError(errorMessage(cause, t.operationFailed)));
+            }}
+            onCommand={(command) => void sendCommand(command)}
+            onConfigure={() => setSettingsOpen(true)}
+            onDemo={() => chooseProvider('scripted')}
+            onExample={(goal) => setForm((previous) => ({ ...previous, goal }))}
+          />
+        )}
       </main>
       {settingsOpen && (
         <SettingsDialog

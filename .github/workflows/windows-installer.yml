@@ -41,6 +41,14 @@ jobs:
           try {
             ./scripts/windows-acceptance.ps1 -PreviousInstaller "$env:RUNNER_TEMP/previous/packages/desktop/release/Joymind-0.4.0-win-x64.exe"
           } finally { Stop-Transcript }
+          $executions = Get-Content windows-acceptance.log | Where-Object { $_ -like '{"test":*' } | ForEach-Object { $_ | ConvertFrom-Json }
+          $installed = $executions | Where-Object { $_.packaged -and $_.path -eq $env:JOYMIND_EXECUTABLE }
+          $old = @($installed | Where-Object { $_.version -eq '0.4.0' })
+          $current = @($installed | Where-Object { $_.version -eq $env:JOYMIND_UPGRADE_VERSION })
+          # Twelve launches with the installed CLI and two restarts per upgrade phase.
+          if ($old.Count -lt 2 -or @($current | Where-Object cli).Count -lt 12 -or @($current | Where-Object { !$_.cli }).Count -lt 2) {
+            throw 'Missing installed CLI or restart evidence in transcript'
+          }
       - uses: actions/upload-artifact@v4
         if: always()
         with:
