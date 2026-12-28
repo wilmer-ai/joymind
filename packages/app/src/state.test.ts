@@ -78,3 +78,11 @@ describe('appReducer', () => {
     expect(state.historyHasMore).toBe(false);
   });
 });
+
+it('batch replay never regresses a completed run when older pages arrive', () => {
+  const state = appReducer(initialAppState, { type: 'snapshot', snapshot });
+  const terminal = appReducer(state, { type: 'events', events: [event(4, 'run.completed'), event(3), event(3)] });
+  const prior = appReducer(terminal, { type: 'events', events: [event(1, 'run.started'), event(2, 'run.paused'), event(3)] });
+  expect(prior.runs[snapshot.id]?.snapshot?.status).toBe('completed');
+  expect(prior.runs[snapshot.id]?.events.map((e) => e.seq)).toEqual([1, 2, 3, 4]);
+});

@@ -1,4 +1,17 @@
-import type { ModelCapabilities, PermissionMode, RunCommand, RunEvent, RunSnapshot } from '@joymind/core';
+import type {
+  Artifact,
+  Budget,
+  Workspace,
+  Session,
+  HistoryPreview,
+  HistoryTarget,
+  RunReport,
+  ModelCapabilities,
+  PermissionMode,
+  RunCommand,
+  RunEvent,
+  RunSnapshot,
+} from '@joymind/core';
 
 export type ProviderId = 'scripted' | 'openai' | 'deepseek' | 'anthropic' | 'gemini' | 'moonshot' | 'qwen' | 'zhipu' | 'openai-compatible';
 export type SecretProviderId = Exclude<ProviderId, 'scripted'>;
@@ -32,6 +45,10 @@ export interface Preferences {
 }
 
 export interface StartRunInput {
+  delegated?: boolean;
+  agent?: string;
+  budget?: Budget;
+  sessionId?: string;
   workspacePath: string;
   goal: string;
   provider: ProviderId;
@@ -62,16 +79,27 @@ export interface RunSubscriptionError {
 export type Unsubscribe = () => void;
 
 export interface JoymindBridge {
+  navigation(): Promise<{ workspaces: Workspace[]; sessions: Session[] }>;
+  tail(runId: string, before?: number): Promise<RunEvent[]>;
+  report(id?: string): Promise<RunReport>;
+  output(id: string): Promise<{ artifact: Artifact; text: string }>;
+  historyPreview(target: HistoryTarget): Promise<HistoryPreview>;
+  historyDelete(target: HistoryTarget, revision: string): Promise<HistoryPreview>;
   startRun(input: StartRunInput): Promise<RunSnapshot>;
   getRun(runId: string): Promise<RunSnapshot>;
-  listRuns(input: { limit: number; offset: number }): Promise<RunHistoryPage>;
+  listRuns(input: { limit: number; offset: number; sessionId?: string; workspaceId?: string }): Promise<RunHistoryPage>;
   command(runId: string, command: RunCommand): Promise<RunSnapshot>;
   getCatalog(): Promise<ProviderDefinition[]>;
   selectWorkspace(): Promise<{ path: string | null }>;
   openExternal(url: string): Promise<{ opened: boolean }>;
   probeTools(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<ModelCapabilities>;
   testConnection(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<{ connected: boolean }>;
-  listModels(input: { provider: SecretProviderId; baseUrl?: string; modelListBaseUrl?: string; apiKey?: string }): Promise<{ models: string[] }>;
+  listModels(input: {
+    provider: SecretProviderId;
+    baseUrl?: string;
+    modelListBaseUrl?: string;
+    apiKey?: string;
+  }): Promise<{ models: string[] }>;
   onMenuAction(listener: (action: MenuAction) => void): Unsubscribe;
   preferences: {
     get(): Promise<Preferences>;
@@ -80,7 +108,7 @@ export interface JoymindBridge {
   subscribe(
     runId: string,
     afterSeq: number,
-    onEvent: (event: RunEvent) => void,
+    onEvent: (events: RunEvent[]) => void,
     onError: (error: RunSubscriptionError) => void,
   ): Unsubscribe;
   secrets: {

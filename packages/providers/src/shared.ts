@@ -176,6 +176,7 @@ export async function fetchWithRetries(
   control: RequestControl,
   requestSignal: AbortSignal,
   secrets: readonly string[],
+  onRetry?: (attempt:number,reason:string)=>Promise<void>,
 ): Promise<Response> {
   for (let attempt = 0; ; attempt += 1) {
     if (control.signal.aborted) {
@@ -188,6 +189,7 @@ export async function fetchWithRetries(
     } catch (error) {
       if (control.signal.aborted) throw normalizeProviderError(error, requestSignal, control, secrets);
       if (attempt < options.maxRetries) {
+        await onRetry?.(attempt+1,'network');
         await waitFor(options.retryDelayMs * 2 ** attempt, control.signal);
         continue;
       }
@@ -198,6 +200,7 @@ export async function fetchWithRetries(
     const body = await response.text();
     const error = errorForStatus(response.status, body, secrets);
     if (!shouldRetry(response.status) || attempt >= options.maxRetries) throw error;
+    await onRetry?.(attempt+1,String(response.status));
     await waitFor(options.retryDelayMs * 2 ** attempt, control.signal);
   }
 }

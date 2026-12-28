@@ -36,6 +36,7 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
     scriptedResponses = JSON.parse(await readFile(resolve(process.env.JOYMIND_SCRIPT), 'utf8')) as ScriptedResponse[];
   }
   const scripted: ModelProvider = scriptedResponses ? new ScriptedProvider({ queue: scriptedResponses }) : new EchoProvider();
+  const protectedKeys:string[]=[];
   const providers: Record<string, ModelProvider> = { scripted };
   for (const definition of providerCatalog) {
     if (definition.id === 'scripted') continue;
@@ -46,12 +47,14 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
       ?? definition.defaultBaseUrl;
     if (!baseUrl) continue;
     const apiKey = configured?.apiKey ?? (definition.apiKeyEnv ? process.env[definition.apiKeyEnv] : undefined);
+    if(apiKey)protectedKeys.push(apiKey);
     providers[definition.id] = createModelProvider({
       provider: definition.id, baseUrl, ...configured,
       ...(apiKey ? { apiKey } : {}),
     });
   }
   const runtime = new DefaultAgentRuntime({ store, providers, tools: createBuiltinTools() });
+  for(const key of protectedKeys) runtime.protectCredential(key);
   if (options.recover === true) await runtime.recoverInterrupted();
   return {
     runtime, store, providers,

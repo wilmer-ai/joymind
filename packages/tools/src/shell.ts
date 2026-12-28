@@ -1,3 +1,4 @@
+import { StringDecoder } from 'node:string_decoder';
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { z } from 'zod';
@@ -5,14 +6,22 @@ import type { ToolContext, ToolDefinition, ToolResult } from '@joymind/core';
 import { approvalRequired, ToolError } from './errors.js';
 import { resolveWorkspacePath } from './paths.js';
 
-const shellInput = z.object({
-  command: z.string().min(1).max(10_000),
-  cwd: z.string().min(1).default('.'),
-  timeoutMs: z.number().int().min(1).max(300_000).default(30_000),
-  maxOutputBytes: z.number().int().min(1).max(1024 * 1024).default(64 * 1024),
-}).strict();
+const shellInput = z
+  .object({
+    command: z.string().min(1).max(10_000),
+    cwd: z.string().min(1).default('.'),
+    timeoutMs: z.number().int().min(1).max(300_000).default(30_000),
+    maxOutputBytes: z
+      .number()
+      .int()
+      .min(1)
+      .max(1024 * 1024)
+      .default(64 * 1024),
+  })
+  .strict();
 const shellOutput = z.object({
   cwd: z.string(),
+  discardedBytes: z.number(),
   stdout: z.string(),
   stderr: z.string(),
   exitCode: z.number().nullable(),
@@ -27,9 +36,7 @@ function minimalEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   const pathValue = process.env.PATH ?? process.env.Path ?? process.env.path;
   if (pathValue !== undefined) env.PATH = pathValue;
-  const allowed = process.platform === 'win32'
-    ? ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP']
-    : ['TMPDIR', 'TEMP', 'TMP'];
+  const allowed = process.platform === 'win32' ? ['SystemRoot', 'WINDIR', 'COMSPEC', 'PATHEXT', 'TEMP', 'TMP'] : ['TMPDIR', 'TEMP', 'TMP'];
   for (const key of allowed) {
     const value = process.env[key];
     if (value !== undefined) env[key] = value;
@@ -100,14 +107,17 @@ async function executeShell(input: ShellInput, context: ToolContext): Promise<Sh
     let cancelled = false;
     let settled = false;
 
+    const decoders = { stdout: new StringDecoder('utf8'), stderr: new StringDecoder('utf8') };
+    let discardedBytes = 0;
     const capture = (stream: 'stdout' | 'stderr', chunk: Buffer): void => {
       const allowed = Math.max(0, input.maxOutputBytes - capturedBytes);
       const kept = chunk.subarray(0, allowed);
       capturedBytes += kept.length;
+      discardedBytes += chunk.length - kept.length;
       if (kept.length < chunk.length) truncated = true;
       if (kept.length > 0) {
         (stream === 'stdout' ? stdout : stderr).push(kept);
-        context.onOutput?.(kept.toString('utf8'));
+        context.onOutput?.(decoders[stream].write(kept), stream);
       }
     };
     const cleanup = (): void => {
@@ -135,6 +145,7 @@ async function executeShell(input: ShellInput, context: ToolContext): Promise<Sh
     child.once('error', (error) => finish(() => reject(error)));
     child.once('close', (exitCode, exitSignal) => {
       const output: ShellOutput = {
+        discardedBytes,
         cwd: input.cwd,
         stdout: Buffer.concat(stdout).toString('utf8'),
         stderr: Buffer.concat(stderr).toString('utf8'),
@@ -143,20 +154,40 @@ async function executeShell(input: ShellInput, context: ToolContext): Promise<Sh
         truncated,
       };
       if (cancelled) {
-        finish(() => reject(new ToolError('cancelled', 'Command was cancelled', {
-          content: resultContent(output), truncated,
-        })));
+        finish(() =>
+          reject(
+            new ToolError('cancelled', 'Command was cancelled', {
+              details: { exitCode, discardedBytes },
+              content: resultContent(output),
+              truncated,
+            }),
+          ),
+        );
       } else if (timedOut) {
-        finish(() => reject(new ToolError('timeout', `Command exceeded ${input.timeoutMs} ms`, {
-          retryable: true,
-          details: { timeoutMs: input.timeoutMs },
-          content: resultContent(output), truncated,
-        })));
+        finish(() =>
+          reject(
+            new ToolError('timeout', `Command exceeded ${input.timeoutMs} ms`, {
+              retryable: true,
+              details: { timeoutMs: input.timeoutMs, exitCode, discardedBytes },
+              content: resultContent(output),
+              truncated,
+            }),
+          ),
+        );
       } else if (exitCode !== 0) {
-        finish(() => reject(new ToolError('tool_error', exitCode === null ? `Command terminated by ${exitSignal ?? 'a signal'}` : `Command exited with code ${exitCode}`, {
-          details: { exitCode, signal: exitSignal },
-          content: resultContent(output), truncated,
-        })));
+        finish(() =>
+          reject(
+            new ToolError(
+              'tool_error',
+              exitCode === null ? `Command terminated by ${exitSignal ?? 'a signal'}` : `Command exited with code ${exitCode}`,
+              {
+                details: { exitCode, signal: exitSignal, discardedBytes },
+                content: resultContent(output),
+                truncated,
+              },
+            ),
+          ),
+        );
       } else {
         finish(() => resolve(output));
       }
@@ -175,6 +206,14 @@ export function createShellTool(): ToolDefinition {
     risk: 'execute',
     capabilities: ['process:execute'],
     idempotency: 'unknown',
+    preview: async (value, context) => {
+      const input = shellInput.parse(value);
+      return {
+        resolved: await resolveWorkspacePath(context.workspacePath, input.cwd, { allowWorkspaceRoot: true }),
+        timeoutMs: input.timeoutMs,
+        isolated: false,
+      };
+    },
     execute: executeShell,
   };
 }

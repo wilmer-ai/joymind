@@ -13,8 +13,12 @@ async function execute(args: string[], env: NodeJS.ProcessEnv = {}) {
   const child = spawn(process.execPath, [cli, ...args], { env: childEnv, stdio: ['pipe', 'pipe', 'pipe'] });
   let stdout = '';
   let stderr = '';
-  child.stdout.on('data', (chunk: Buffer) => { stdout += chunk.toString(); });
-  child.stderr.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
+  child.stdout.on('data', (chunk: Buffer) => {
+    stdout += chunk.toString();
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
+  });
   const code = await new Promise<number>((resolveExit) => child.once('exit', (value) => resolveExit(value ?? 1)));
   return { code, stdout, stderr };
 }
@@ -25,21 +29,39 @@ test('CLI blocks unapproved writes and executes an approved real workspace task'
   const db = join(directory, 'joymind.db');
   const script = join(directory, 'script.json');
   await import('node:fs/promises').then(({ mkdir }) => mkdir(workspace));
-  await writeFile(script, JSON.stringify([
-    [{ type: 'tool_call', call: { id: 'write-1', name: 'fs.write', arguments: { path: 'result.txt', content: 'Joymind E2E passed' } } }],
-    [{ type: 'text_delta', text: 'File created' }, { type: 'done', reason: 'stop' }],
-  ]));
+  await writeFile(
+    script,
+    JSON.stringify([
+      [{ type: 'tool_call', call: { id: 'write-1', name: 'fs.write', arguments: { path: 'result.txt', content: 'Joymind E2E passed' } } }],
+      [
+        { type: 'text_delta', text: 'File created' },
+        { type: 'done', reason: 'stop' },
+      ],
+    ]),
+  );
   const env = { JOYMIND_SCRIPT: script };
   const denied = await execute(['run', 'write result', '--workspace', workspace, '--db', db, '--json'], env);
-  expect((await execute(['run','write','--workspace',workspace,'--db',db,'--approve'],env)).code).toBe(3);
+  expect((await execute(['run', 'write', '--workspace', workspace, '--db', db, '--approve'], env)).code).toBe(3);
+  expect(
+    denied.stdout
+      .trim()
+      .split('\n')
+      .every((line) => JSON.parse(line)),
+  ).toBe(true);
   expect(denied.code, `${denied.stdout}\n${denied.stderr}`).toBe(5);
   await expect(readFile(join(workspace, 'result.txt'), 'utf8')).rejects.toThrow();
 
-  const approved = await execute(['run', 'write result', '--workspace', workspace, '--db', db, '--allow-write','result.txt', '--json'], env);
+  const approved = await execute(
+    ['run', 'write result', '--workspace', workspace, '--db', db, '--allow-write', 'result.txt', '--json'],
+    env,
+  );
   expect(approved.stderr).toBe('');
   expect(approved.code).toBe(0);
   expect(await readFile(join(workspace, 'result.txt'), 'utf8')).toBe('Joymind E2E passed');
-  const events = approved.stdout.trim().split('\n').map((line) => JSON.parse(line) as { type: string });
+  const events = approved.stdout
+    .trim()
+    .split('\n')
+    .map((line) => JSON.parse(line) as { type: string });
   expect(events.filter((event) => event.type === 'tool.completed')).toHaveLength(1);
 
   const history = await execute(['runs', 'list', '--db', db, '--json']);
@@ -53,11 +75,35 @@ test('CLI exposes the extended provider catalog and English runtime output', asy
   const listed = await execute(['providers', 'list', '--db', ':memory:', '--json']);
   expect(listed.code, listed.stderr).toBe(0);
   const catalog = JSON.parse(listed.stdout) as Array<{ id: string; models: string[] }>;
-  expect(catalog.map((provider) => provider.id)).toEqual(expect.arrayContaining(['openai', 'deepseek', 'anthropic', 'gemini', 'moonshot', 'qwen', 'zhipu', 'openai-compatible']));
+  expect(catalog.map((provider) => provider.id)).toEqual(
+    expect.arrayContaining(['openai', 'deepseek', 'anthropic', 'gemini', 'moonshot', 'qwen', 'zhipu', 'openai-compatible']),
+  );
   expect(catalog.find((provider) => provider.id === 'deepseek')?.models).toEqual(['deepseek-flash', 'deepseek-v4-pro']);
 
   const run = await execute(['run', 'offline smoke', '--workspace', '.', '--db', ':memory:', '--locale', 'en-US']);
   expect(run.code, `${run.stdout}\n${run.stderr}`).toBe(0);
   expect(run.stdout).toContain('completed:');
   expect(run.stderr).toBe('');
+});
+
+test('CLI validates profiles, budgets and strict JSON output', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'joy-cli-profile-'));
+  const args = ['--db', join(dir, 'db'), '--json', 'run', 'profile', '--workspace', dir, '--agent', 'reviewer', '--max-steps'];
+  const preview = await execute([...args, '2', '--preview']);
+  expect(JSON.parse(preview.stdout)).toMatchObject({
+    agent: 'reviewer',
+    tools: ['fs.list', 'fs.read', 'fs.search'],
+    budget: { maxSteps: 2 },
+  });
+  expect((await execute([...args, '0'])).code).toBe(3);
+  const run = await execute([...args, '2']);
+  expect(run.code).toBe(0);
+  expect(
+    run.stdout
+      .trim()
+      .split('\n')
+      .every((line) => JSON.parse(line)),
+  ).toBe(true);
+  const report = await execute(['--db', join(dir, 'db'), '--json', 'report']);
+  expect(JSON.parse(report.stdout)).toMatchObject({ runs: 1, successRate: 1 });
 });

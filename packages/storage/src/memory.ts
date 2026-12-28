@@ -31,6 +31,8 @@ export class MemoryRunStore implements RunStore {
   private readonly artifacts = new Map<string, Artifact>();
   private readonly commands = new Map<string, RunCommand>();
 
+  async listSessionRuns(id:string) { return (await this.listRuns()).filter(r=>r.sessionId===id); }
+  async listWorkspaces(){return [...this.workspaces.values()].map(clone);}
   async createWorkspace(rootPath: string, name?: string): Promise<Workspace> {
     const now = new Date().toISOString();
     const workspace: Workspace = {

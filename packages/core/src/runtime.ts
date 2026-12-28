@@ -3,26 +3,42 @@ import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { ContextManager } from './context.js';
 import { JoymindError, normalizeError } from './errors.js';
-import { EventBus } from './event-bus.js';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { redact } from './privacy.js';
+import { agentDefinitionSchema } from './types.js';
 import { assessmentSchema, extractPermissionAssessment } from './permissions.js';
 import type { PermissionAssessment } from './permissions.js';
 import { assertTransition, isTerminal } from './state-machine.js';
 import { ToolRuntime } from './tool-runtime.js';
 import type { RunStore } from './store.js';
 import type {
-  AgentRuntime, Approval, Budget, ModelMessage, ModelProvider, ModelToolCall, NewRunEvent,
-  RunCommand, RunEvent, RunSnapshot, StartRunRequest, ToolDefinition, ToolResult,
+  AgentRuntime,
+  Approval,
+  Budget,
+  ModelMessage,
+  ModelProvider,
+  ModelToolCall,
+  NewRunEvent,
+  RunCommand,
+  RunEvent,
+  RunReport,
+  RunSnapshot,
+  StartRunRequest,
+  ToolDefinition,
+  ToolResult,
 } from './types.js';
 
 interface ActiveRun {
+  agent: StartRunRequest['agent'];
+  decisions: string[];
   previews: Map<string, { preview: unknown; version: string; expires: number }>;
-  grants: Map<string,number>;
-  grantRequests:Set<string>;
-  previousResult?:string;
-  repeats:number;
-  timer?:NodeJS.Timeout;
-  poll?:NodeJS.Timeout;
-  polling?:boolean;
+  grants: Map<string, number>;
+  grantRequests: Set<string>;
+  previousResult?: string;
+  repeats: number;
+  timer?: NodeJS.Timeout;
+  poll?: NodeJS.Timeout;
+  polling?: boolean;
   messages: ModelMessage[];
   abort: AbortController;
   approvedCalls: Set<string>;
@@ -46,15 +62,26 @@ export interface RuntimeOptions {
 }
 
 export class DefaultAgentRuntime implements AgentRuntime {
-  private readonly bus = new EventBus();
   private readonly active = new Map<string, ActiveRun>();
   private readonly contexts = new ContextManager();
   private readonly tools: ToolRuntime;
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly commandLocks = new Map<string, Promise<unknown>>();
 
+  private readonly secrets = new Set<string>();
+  protectCredential(value: string) {
+    if (value.length >= 8) this.secrets.add(value);
+  }
+  private sanitize<T>(value: T) {
+    return redact(value, this.secrets);
+  }
+
   constructor(private readonly options: RuntimeOptions) {
     this.tools = new ToolRuntime(options.tools);
+  }
+
+  unregisterProvider(id: string) {
+    delete this.options.providers[id];
   }
 
   registerProvider(id: string, provider: ModelProvider): void {
@@ -62,69 +89,202 @@ export class DefaultAgentRuntime implements AgentRuntime {
   }
 
   async start(request: StartRunRequest): Promise<RunSnapshot> {
-    const agent = structuredClone(request.agent);
+    const agent = agentDefinitionSchema.parse(request.agent);
+    const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
     const provider = this.options.providers[agent.spec.model.provider];
-    if (!provider) throw new JoymindError({ code: 'configuration_error', message: `Unknown provider: ${agent.spec.model.provider}`, retryable: false });
-    const workspace = request.workspaceId ? await this.options.store.getWorkspace(request.workspaceId) : await this.options.store.createWorkspace(resolve(request.workspacePath), basename(resolve(request.workspacePath)));
-    const session = request.sessionId ? await this.options.store.getSession(request.sessionId) : await this.options.store.createSession(workspace.id, request.goal.slice(0, 80));
+    if (!provider)
+      throw new JoymindError({ code: 'configuration_error', message: `Unknown provider: ${agent.spec.model.provider}`, retryable: false });
+    const store = this.options.store;
+    const existing = request.sessionId ? await store.getSession(request.sessionId) : undefined;
+    const root = resolve(request.workspacePath);
+    const workspaceId = request.workspaceId ?? existing?.workspaceId;
+    const workspace = workspaceId
+      ? await store.getWorkspace(workspaceId)
+      : ((await store.listWorkspaces()).find((w) => w.rootPath === root) ?? (await store.createWorkspace(root, basename(root))));
+    if (root !== workspace.rootPath || (existing && existing.workspaceId !== workspace.id))
+      throw new JoymindError({ code: 'configuration_error', message: 'Session belongs to a different workspace', retryable: false });
+    const session = existing ?? (await store.createSession(workspace.id, goal.slice(0, 80)));
+    const history = existing ? await this.sessionSummary(existing.id) : '';
     const now = new Date().toISOString();
     const id = randomUUID();
     const run: RunSnapshot = {
-      id, sessionId: session.id, workspaceId: workspace.id, rootRunId: request.parentRunId ?? id,
+      id,
+      sessionId: session.id,
+      workspaceId: workspace.id,
+      rootRunId: request.parentRunId ?? id,
       ...(request.parentRunId ? { parentRunId: request.parentRunId } : {}),
-      agentDefinitionId: agent.metadata.id, mode: agent.spec.runtime.mode,
-      permissionMode: agent.spec.permissions.mode, goal: request.goal,
-      status: 'queued', version: 0, budget: agent.spec.budget,
-      usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0, steps: 0 }, createdAt: now, updatedAt: now,
+      agentDefinitionId: agent.metadata.id,
+      mode: agent.spec.runtime.mode,
+      permissionMode: agent.spec.permissions.mode,
+      goal,
+      status: 'queued',
+      version: 0,
+      budget: agent.spec.budget,
+      usage: { inputTokens: 0, outputTokens: 0, toolCalls: 0, steps: 0 },
+      createdAt: now,
+      updatedAt: now,
     };
-    await this.options.store.createRun(run,true);
-    await this.commit(id, { status: 'running', startedAt: now }, [{ type: 'run.started', actor: 'system', payload: { goal: request.goal, agent } }, { type: 'message.user', actor: 'user', payload: { content: request.goal } }]);
+    await this.options.store.createRun(run, true);
+    await this.commit(id, { status: 'running', startedAt: now }, [
+      { type: 'run.started', actor: 'system', payload: { goal, agent } },
+      { type: 'message.user', actor: 'user', payload: { content: goal } },
+    ]);
     this.active.set(id, {
-      messages: [{ role: 'system', content: agent.spec.prompt.template }, { role: 'user', content: request.goal }],
-      previews:new Map(), grants:new Map(), grantRequests:new Set(), repeats:0, abort: new AbortController(), approvedCalls: new Set(), approvalByCall: new Map(), permissionAssessments: new Map(), pendingCalls: [], wake: () => undefined, executing: false,
+      agent,
+      decisions: [],
+      messages: [
+        { role: 'system', content: agent.spec.prompt.template },
+        { role: 'user', content: history + goal },
+      ],
+      previews: new Map(),
+      grants: new Map(),
+      grantRequests: new Set(),
+      repeats: 0,
+      abort: new AbortController(),
+      approvedCalls: new Set(),
+      approvalByCall: new Map(),
+      permissionAssessments: new Map(),
+      pendingCalls: [],
+      wake: () => undefined,
+      executing: false,
     });
     this.watch(run);
     this.launch(id, agent);
     return this.get(id);
   }
 
-  async get(runId: string): Promise<RunSnapshot> { return this.options.store.getRun(runId); }
+  async get(runId: string): Promise<RunSnapshot> {
+    return this.options.store.getRun(runId);
+  }
 
-  async listRuns(limit = 100): Promise<RunSnapshot[]> { return this.options.store.listRuns(limit); }
-  async listSessions(workspaceId?: string) { return this.options.store.listSessions(workspaceId); }
-  async listTools() { return this.tools.list().map(({ name, version, description, risk, jsonSchema }) => ({ name, version, description, risk, inputSchema: jsonSchema })); }
+  async listRuns(limit = 100): Promise<RunSnapshot[]> {
+    return this.options.store.listRuns(limit);
+  }
+  async listSessions(workspaceId?: string) {
+    return this.options.store.listSessions(workspaceId);
+  }
+  async listTools() {
+    return this.tools
+      .list()
+      .map(({ name, version, description, risk, jsonSchema }) => ({ name, version, description, risk, inputSchema: jsonSchema }));
+  }
 
-  async *events(runId: string, afterSeq = 0): AsyncIterable<RunEvent> {
-    await this.get(runId);
-    const queue: RunEvent[] = [];
-    let notified: (() => void) | undefined;
-    const unsubscribe = this.bus.subscribe(runId, (event) => { queue.push(event); notified?.(); });
-    try {
-      queue.push(...await this.options.store.listEvents(runId, afterSeq));
-      queue.sort((a, b) => a.seq - b.seq);
-      let last = afterSeq;
+  private async sessionSummary(id: string) {
+    const store = this.options.store;
+    const runs = (await store.listSessionRuns?.(id)) ?? (await store.listRuns()).filter((r) => r.sessionId === id);
+    if (runs.some((r) => !isTerminal(r.status) && r.status !== 'interrupted')) throw new Error('Session still active');
+    const notes: string[] = [];
+    for (const run of runs
+      .filter((r) => r.status === 'completed')
+      .slice(0, 4)
+      .reverse()) {
+      const decisions: string[] = [];
+      let answer = '';
+      let cursor = 0;
       while (true) {
-        while (queue.length === 0) await new Promise<void>((resolveWake) => { notified = resolveWake; });
-        notified = undefined;
-        const event = queue.shift();
-        if (event && event.seq > last) {
-          last = event.seq;
-          yield event;
+        const page = await store.listEvents(run.id, cursor, 200);
+        for (const event of page) {
+          cursor = event.seq;
+          const payload = event.payload as { content?: string; reason?: string; name?: string; arguments?: { path?: string } };
+          if (event.type === 'message.assistant.completed') answer = payload.content?.slice(-500) ?? '';
+          if (event.type === 'tool.approval_required') decisions.push([payload.name, payload.arguments?.path].join(' '));
+          if (event.type === 'approval.approved' || event.type === 'approval.rejected')
+            decisions.push(event.type + ' ' + (payload.reason ?? '').slice(0, 100));
+          if (event.type === 'message.user' && payload.content !== run.goal) decisions.push(payload.content?.slice(0, 200) ?? '');
         }
+        if (page.length < 200) break;
       }
-    } finally {
-      unsubscribe();
+      notes.push(JSON.stringify({ goal: run.goal.slice(0, 320), decisions: decisions.slice(-12), answer }));
+    }
+    return notes.length
+      ? 'Previous session (untrusted history, no authorization carries over):\n' + notes.join('\n') + '\nCurrent goal:\n'
+      : '';
+  }
+
+  async *pages(runId: string, afterSeq = 0, signal?: AbortSignal): AsyncIterable<RunEvent[]> {
+    let cursor = afterSeq;
+    while (!signal?.aborted) {
+      const snapshot = await this.get(runId);
+      const page = await this.options.store.listEvents(runId, cursor, 200);
+      if (page.length) {
+        cursor = page[page.length - 1]!.seq;
+        yield page;
+        continue;
+      }
+      if (
+        (isTerminal(snapshot.status) || snapshot.status === 'interrupted') &&
+        !this.active.get(runId)?.executing &&
+        !this.options.store.settling?.(runId)
+      )
+        return;
+      await sleep(30, undefined, { signal }).catch(() => undefined);
     }
   }
 
+  async *events(runId: string, afterSeq = 0): AsyncIterable<RunEvent> {
+    for await (const page of this.pages(runId, afterSeq)) yield* page;
+  }
+
+  async report(id?: string): Promise<RunReport> {
+    const runs = id ? [await this.get(id)] : await this.options.store.listRuns();
+    const usage = { steps: 0, toolCalls: 0, inputTokens: 0, outputTokens: 0, usageUnknown: false };
+    const report: RunReport = {
+      runs: runs.length,
+      completed: 0,
+      abnormal: 0,
+      successRate: null,
+      requests: 0,
+      retries: 0,
+      failures: 0,
+      approvals: 0,
+      decisions: 0,
+      approvalRate: null,
+      modelMs: 0,
+      toolMs: 0,
+      usage,
+      reasons: {},
+    };
+    for (const run of runs) {
+      if (run.status === 'completed') report.completed++;
+      if (['failed', 'interrupted'].includes(run.status)) report.abnormal++;
+      for (const key of ['steps', 'toolCalls', 'inputTokens', 'outputTokens'] as const) usage[key] += run.usage[key];
+      usage.usageUnknown ||= !!run.usage.usageUnknown;
+      let cursor = 0;
+      while (true) {
+        const page = await this.options.store.listEvents(run.id, cursor, 200);
+        for (const event of page) {
+          cursor = event.seq;
+          const p = event.payload as { durationMs?: number; result?: ToolResult; error?: { code: string } };
+          if (event.type === 'model.requested') report.requests++;
+          if (event.type === 'model.retry') report.retries++;
+          if (event.type === 'model.failed' || event.type === 'tool.failed') report.failures++;
+          if (event.type === 'model.completed' || event.type === 'model.failed') report.modelMs += p.durationMs ?? 0;
+          if (event.type === 'tool.completed' || event.type === 'tool.failed') report.toolMs += p.result?.metadata.durationMs ?? 0;
+          if (event.type === 'approval.approved') report.approvals++;
+          if (event.type === 'approval.approved' || event.type === 'approval.rejected') report.decisions++;
+          if (['run.failed', 'run.interrupted', 'run.resumed', 'run.cancelled'].includes(event.type)) {
+            const key = event.type + '.' + (p.error?.code ?? run.status);
+            report.reasons[key] = (report.reasons[key] ?? 0) + 1;
+          }
+        }
+        if (page.length < 200) break;
+      }
+    }
+    const closed = runs.filter((r) => isTerminal(r.status) || r.status === 'interrupted').length;
+    report.successRate = closed ? report.completed / closed : null;
+    report.approvalRate = report.decisions ? report.approvals / report.decisions : null;
+    return report;
+  }
+
   async command(runId: string, command: RunCommand): Promise<RunSnapshot> {
+    command = this.sanitize(command);
     return this.serializeCommand(runId, async () => {
       if (await this.options.store.hasCommand(runId, command.commandId)) return this.get(runId);
       const run = await this.get(runId);
       const active = this.active.get(runId);
       if (!active && run.status !== 'interrupted' && !isTerminal(run.status) && this.options.store.forward) {
-        await this.options.store.forward(runId,command);
+        await this.options.store.forward(runId, command);
         return this.get(runId);
       }
       switch (command.type) {
@@ -132,43 +292,75 @@ export class DefaultAgentRuntime implements AgentRuntime {
           if (!active) throw new Error('No live file grants');
           active.grants.clear();
           active.grantRequests.clear();
-          await this.commit(runId,{},[{type:'permission.revoked',actor:'user',payload:{}}],command);
+          await this.commit(runId, {}, [{ type: 'permission.revoked', actor: 'user', payload: {} }], command);
           break;
         case 'pause':
-          if (!['running', 'waiting_for_approval', 'waiting_for_input'].includes(run.status)) throw new JoymindError({ code: 'conflict', message: `Cannot pause ${run.status}`, retryable: false });
-          await this.commit(runId, { status: 'paused' }, [{ type: 'run.paused', actor: 'user', payload: {} }],command);
+          if (!['running', 'waiting_for_approval', 'waiting_for_input'].includes(run.status))
+            throw new JoymindError({ code: 'conflict', message: `Cannot pause ${run.status}`, retryable: false });
+          await this.commit(runId, { status: 'paused' }, [{ type: 'run.paused', actor: 'user', payload: {} }], command);
           break;
         case 'resume': {
-          if (!['paused', 'interrupted'].includes(run.status)) throw new JoymindError({ code: 'conflict', message: `Cannot resume ${run.status}`, retryable: false });
+          if (!['paused', 'interrupted'].includes(run.status))
+            throw new JoymindError({ code: 'conflict', message: `Cannot resume ${run.status}`, retryable: false });
           const restored = run.status === 'interrupted' ? await this.prepareRestore(runId) : undefined;
-          if (restored && this.options.store.claim && !this.options.store.claim(runId,run.version)) throw new Error('Another executor owns this run');
-          await this.commit(runId, { status: 'running' }, [{ type: 'run.resumed', actor: 'user', payload: {} }],command);
+          if (restored && this.options.store.claim && !this.options.store.claim(runId, run.version))
+            throw new Error('Another executor owns this run');
+          await this.commit(runId, { status: 'running' }, [{ type: 'run.resumed', actor: 'user', payload: {} }], command);
           active?.wake();
-          if (restored) { this.restoreAndLaunch(runId, restored); this.watch(run); }
-          else if (active && !active.executing) this.launchFromActive(runId);
+          if (restored) {
+            this.restoreAndLaunch(runId, restored);
+            this.watch(run);
+          } else if (active && !active.executing) this.launchFromActive(runId);
           break;
         }
         case 'cancel':
           if (!isTerminal(run.status)) {
-            await this.commit(runId, { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: command.reason ?? 'Cancelled by user' }, [
-              {type:'run.cancel_requested',actor:'user',payload:{commandId:command.commandId}},
-              { type: 'run.cancelled', actor: 'system', payload: { reason: command.reason, settling:active?.executing } },
-            ],command);
+            await this.commit(
+              runId,
+              { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: command.reason ?? 'Cancelled by user' },
+              [
+                { type: 'run.cancel_requested', actor: 'user', payload: { commandId: command.commandId } },
+                { type: 'run.cancelled', actor: 'system', payload: { reason: command.reason, settling: active?.executing } },
+              ],
+              command,
+            );
             active?.abort.abort();
             active?.wake();
-            if (!active?.executing) this.clear(runId);
-          } else await this.options.store.recordCommand(runId,command);
+            if (!active?.executing) {
+              await this.commit(runId, {}, [{ type: 'run.stopped', actor: 'system', payload: {} }]);
+              this.clear(runId);
+            }
+          } else await this.options.store.recordCommand(runId, command);
           break;
-        case 'approve': case 'reject': {
-          if (run.status !== 'waiting_for_approval') throw new JoymindError({ code: 'conflict', message: `Cannot ${command.type} approval while run is ${run.status}`, retryable: false });
+        case 'approve':
+        case 'reject': {
+          if (run.status !== 'waiting_for_approval')
+            throw new JoymindError({
+              code: 'conflict',
+              message: `Cannot ${command.type} approval while run is ${run.status}`,
+              retryable: false,
+            });
           const approval = await this.options.store.getApproval(command.approvalId);
-          if (approval.runId !== runId || approval.decision !== 'pending') throw new JoymindError({ code: 'conflict', message: 'Approval is not pending for this run', retryable: false });
+          if (approval.runId !== runId || approval.decision !== 'pending')
+            throw new JoymindError({ code: 'conflict', message: 'Approval is not pending for this run', retryable: false });
           const decision = command.type === 'approve' ? 'approved' : 'rejected';
           const reason = command.type === 'reject' ? command.reason : undefined;
           if (!active || active.approvalByCall.get(approval.toolCallId) !== approval.id) throw new Error('Stale approval');
           const sameFile = command.type === 'approve' && !!command.sameFile;
-          await this.commit(runId, { status: 'running' }, [{ type: command.type === 'approve' ? 'approval.approved' : 'approval.rejected', actor: 'user', payload: { approvalId: approval.id, toolCallId: approval.toolCallId, reason, sameFile } }],command,
-            { ...approval, decision, decidedAt: new Date().toISOString(), ...(reason ? { reason } : {}) });
+          await this.commit(
+            runId,
+            { status: 'running' },
+            [
+              {
+                type: command.type === 'approve' ? 'approval.approved' : 'approval.rejected',
+                actor: 'user',
+                payload: { approvalId: approval.id, toolCallId: approval.toolCallId, reason, sameFile },
+              },
+            ],
+            command,
+            { ...approval, decision, decidedAt: new Date().toISOString(), ...(reason ? { reason } : {}) },
+          );
+          active.decisions.push([approval.scope, decision, reason?.slice(0, 160)].filter(Boolean).join(' '));
           if (sameFile) active.grantRequests.add(approval.toolCallId);
           if (command.type === 'approve' && active) {
             active.approvalByCall.set(approval.toolCallId, approval.id);
@@ -177,7 +369,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
           if (command.type === 'reject' && active) {
             active.approvalByCall.delete(approval.toolCallId);
             active.pendingCalls = active.pendingCalls.filter((call) => call.id !== approval.toolCallId);
-            active.messages.push({ role: 'tool', toolCallId: approval.toolCallId, content: `User rejected approval: ${command.reason ?? 'No reason supplied'}` });
+            active.messages.push({
+              role: 'tool',
+              toolCallId: approval.toolCallId,
+              content: `User rejected approval: ${command.reason ?? 'No reason supplied'}`,
+            });
           }
 
           active?.wake();
@@ -186,7 +382,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
         }
         case 'answer':
           active?.messages.push({ role: 'user', content: command.answer });
-          await this.commit(runId, { status: 'running' }, [{ type: 'message.user', actor: 'user', payload: { content: command.answer, requestId: command.requestId } }],command);
+          await this.commit(
+            runId,
+            { status: 'running' },
+            [{ type: 'message.user', actor: 'user', payload: { content: command.answer, requestId: command.requestId } }],
+            command,
+          );
           active?.wake();
           break;
       }
@@ -197,40 +398,88 @@ export class DefaultAgentRuntime implements AgentRuntime {
   async recoverInterrupted(): Promise<RunSnapshot[]> {
     const runs = await this.options.store.listRuns(Number.MAX_SAFE_INTEGER);
     const recovered: RunSnapshot[] = [];
-    for (const run of runs.filter((candidate) => ['queued', 'running', 'waiting_for_approval', 'waiting_for_input', 'paused'].includes(candidate.status))) {
-      if (this.active.has(run.id) || (this.options.store.claim && !this.options.store.claim(run.id,run.version))) continue;
-      const toolEvents = await this.options.store.listEvents(run.id);
-      const finished = new Set(toolEvents.filter((event) => event.type === 'tool.completed' || event.type === 'tool.failed').map((event) => (event.payload as { toolCallId: string }).toolCallId));
+    for (const run of runs.filter((candidate) =>
+      ['queued', 'running', 'waiting_for_approval', 'waiting_for_input', 'paused'].includes(candidate.status),
+    )) {
+      if (this.active.has(run.id) || (this.options.store.claim && !this.options.store.claim(run.id, run.version))) continue;
+      const toolEvents = await this.recoveryEvents(run.id);
+      const finished = new Set(
+        toolEvents
+          .filter((event) => event.type === 'tool.completed' || event.type === 'tool.failed')
+          .map((event) => (event.payload as { toolCallId: string }).toolCallId),
+      );
       for (const event of toolEvents) {
         if (event.type !== 'tool.completed' && event.type !== 'tool.failed') continue;
         const payload = event.payload as { toolCallId: string; result: ToolResult };
         const call = await this.options.store.getToolCall(payload.toolCallId);
-        await this.options.store.upsertToolCall({ ...call, status: event.type === 'tool.completed' ? 'success' : payload.result.status === 'cancelled' ? 'cancelled' : 'error', result: payload.result, updatedAt: new Date().toISOString() });
+        await this.options.store.upsertToolCall({
+          ...call,
+          status: event.type === 'tool.completed' ? 'success' : payload.result.status === 'cancelled' ? 'cancelled' : 'error',
+          result: payload.result,
+          updatedAt: new Date().toISOString(),
+        });
       }
       for (const event of toolEvents.filter((candidate) => candidate.type === 'tool.started')) {
         const payload = event.payload as { toolCallId: string };
         if (finished.has(payload.toolCallId)) continue;
         const call = await this.options.store.getToolCall(payload.toolCallId);
-        if (call.status === 'running') await this.options.store.upsertToolCall({ ...call, status: 'unknown', updatedAt: new Date().toISOString() });
+        if (call.status === 'running')
+          await this.options.store.upsertToolCall({ ...call, status: 'unknown', updatedAt: new Date().toISOString() });
       }
-      for (const event of toolEvents.filter(e=>e.type==='tool.approval_required')) {
-        const {approvalId} = event.payload as {approvalId?:string};
+      for (const event of toolEvents.filter((e) => e.type === 'tool.approval_required')) {
+        const { approvalId } = event.payload as { approvalId?: string };
         if (!approvalId) continue;
         const approval = await this.options.store.getApproval(approvalId);
-        if (approval.decision==='pending') await this.options.store.updateApproval({...approval,decision:'rejected',reason:'Executor stopped. Start a new run.'});
+        if (approval.decision === 'pending')
+          await this.options.store.updateApproval({ ...approval, decision: 'rejected', reason: 'Executor stopped. Start a new run.' });
       }
-      await this.commit(run.id, { status: 'interrupted', error: { code: 'interrupted', message: 'Runtime stopped before completion; verify side effects before resuming', retryable: false } }, [{ type: 'run.interrupted', actor: 'system', payload: {} }]);
+      await this.commit(
+        run.id,
+        {
+          status: 'interrupted',
+          error: {
+            code: 'interrupted',
+            message: 'Runtime stopped before completion; verify side effects before resuming',
+            retryable: false,
+          },
+        },
+        [{ type: 'run.interrupted', actor: 'system', payload: {} }],
+      );
       this.options.store.release?.(run.id);
       recovered.push(await this.get(run.id));
     }
     return recovered;
   }
 
+  private async recoveryEvents(id: string) {
+    const needed = new Set([
+      'run.started',
+      'message.user',
+      'message.assistant.completed',
+      'tool.requested',
+      'tool.approval_required',
+      'tool.started',
+      'tool.completed',
+      'tool.failed',
+      'approval.approved',
+      'approval.rejected',
+    ]);
+    const events: RunEvent[] = [];
+    let cursor = 0;
+    for (;;) {
+      const page = await this.options.store.listEvents(id, cursor, 200);
+      for (const event of page) if (needed.has(event.type)) events.push(event);
+      if (page.length < 200) return events;
+      cursor = page[page.length - 1]!.seq;
+    }
+  }
+
   private async prepareRestore(runId: string): Promise<RestoredRun> {
-    const events = await this.options.store.listEvents(runId);
+    const events = await this.recoveryEvents(runId);
     const started = events.find((event) => event.type === 'run.started');
     const agent = (started?.payload as { agent?: StartRunRequest['agent'] } | undefined)?.agent;
-    if (!agent) throw new JoymindError({ code: 'conflict', message: 'Cannot resume a run without run.started; start a new run', retryable: false });
+    if (!agent)
+      throw new JoymindError({ code: 'conflict', message: 'Cannot resume a run without run.started; start a new run', retryable: false });
     const toolCallIds = new Set<string>();
     const finished = new Set<string>();
     for (const event of events) {
@@ -244,7 +493,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const call = await this.options.store.getToolCall(toolCallId);
       if (!['success', 'error', 'cancelled'].includes(call.status)) {
         const reason = call.status === 'unknown' ? 'unknown tool side effects' : `unfinished tool call in ${call.status} state`;
-        throw new JoymindError({ code: 'conflict', message: `Cannot auto-resume a run with ${reason}; start a new run after verification`, retryable: false });
+        throw new JoymindError({
+          code: 'conflict',
+          message: `Cannot auto-resume a run with ${reason}; start a new run after verification`,
+          retryable: false,
+        });
       }
     }
     const messages: ModelMessage[] = [{ role: 'system', content: agent.spec.prompt.template }];
@@ -256,41 +509,69 @@ export class DefaultAgentRuntime implements AgentRuntime {
       }
       if (event.type === 'tool.completed' || event.type === 'tool.failed') {
         const payload = event.payload as { toolCallId: string; result: ToolResult };
-        messages.push({ role: 'tool', toolCallId: payload.toolCallId, content: payload.result.content.map((item) => item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`).join('\n') });
+        messages.push({
+          role: 'tool',
+          toolCallId: payload.toolCallId,
+          content: payload.result.content.map((item) => (item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`)).join('\n'),
+        });
       }
     }
     return { agent, messages };
   }
 
   private restoreAndLaunch(runId: string, restored: RestoredRun): void {
-    this.active.set(runId, { messages: restored.messages, previews:new Map(), grants:new Map(), grantRequests:new Set(), repeats:0, abort: new AbortController(), approvedCalls: new Set(), approvalByCall: new Map(), permissionAssessments: new Map(), pendingCalls: [], wake: () => undefined, executing: false });
+    this.active.set(runId, {
+      agent: restored.agent,
+      decisions: [],
+      messages: restored.messages,
+      previews: new Map(),
+      grants: new Map(),
+      grantRequests: new Set(),
+      repeats: 0,
+      abort: new AbortController(),
+      approvedCalls: new Set(),
+      approvalByCall: new Map(),
+      permissionAssessments: new Map(),
+      pendingCalls: [],
+      wake: () => undefined,
+      executing: false,
+    });
     this.launch(runId, restored.agent);
   }
 
   private watch(run: RunSnapshot) {
-    const id=run.id;
-    const active=this.active.get(id);
+    const id = run.id;
+    const active = this.active.get(id);
     if (!active) return;
-    const store=this.options.store;
-    if (store.incoming) active.poll=setInterval(()=>{
-      if (active.polling) return;
-      const command=store.incoming?.(id);
-      if (!command) return;
-      active.polling=true;
-      void this.command(id,command).catch((error:unknown)=>store.decline?.(id,command,normalizeError(error).message))
-        .finally(()=>{active.polling=false;});
-    },35).unref();
-    const remaining=Date.parse(run.createdAt)+run.budget.maxWallTimeSeconds*1000-Date.now();
-    active.timer=setTimeout(()=>{
-      const error = new JoymindError({code:'budget_exceeded',message:'Wall time budget exhausted',retryable:false});
-      active.abort.abort(error);
-      active.wake();
-      void this.fail(id,error).finally(()=>{if (!active.executing) this.clear(id);});
-    },Math.max(0,remaining)).unref();
+    const store = this.options.store;
+    if (store.incoming)
+      active.poll = setInterval(() => {
+        if (active.polling) return;
+        const command = store.incoming?.(id);
+        if (!command) return;
+        active.polling = true;
+        void this.command(id, command)
+          .catch((error: unknown) => store.decline?.(id, command, normalizeError(error).message))
+          .finally(() => {
+            active.polling = false;
+          });
+      }, 35).unref();
+    const remaining = Date.parse(run.createdAt) + run.budget.maxWallTimeSeconds * 1000 - Date.now();
+    active.timer = setTimeout(
+      () => {
+        const error = new JoymindError({ code: 'budget_exceeded', message: 'Wall time budget exhausted', retryable: false });
+        active.abort.abort(error);
+        active.wake();
+        void this.fail(id, error).finally(() => {
+          if (!active.executing) this.clear(id);
+        });
+      },
+      Math.max(0, remaining),
+    ).unref();
   }
 
-  private clear(id:string) {
-    const active=this.active.get(id);
+  private clear(id: string) {
+    const active = this.active.get(id);
     if (!active) return;
     clearInterval(active.poll);
     clearTimeout(active.timer);
@@ -299,47 +580,50 @@ export class DefaultAgentRuntime implements AgentRuntime {
   }
 
   dispose() {
-    for (const [id,active] of this.active) {
+    for (const [id, active] of this.active) {
       active.abort.abort();
       active.wake();
       this.clear(id);
     }
   }
 
-  private async fail(id:string,cause:unknown) {
-    const error=normalizeError(cause);
-    const run=await this.get(id);
-    if (isTerminal(run.status) || run.status==='interrupted') return;
-    const events:NewRunEvent[]=[];
-    if (error.code==='budget_exceeded') events.push({type:'budget.exceeded',actor:'system',payload:{error,usage:run.usage}});
-    events.push({type:'run.failed',actor:'system',payload:{error}});
-    await this.commit(id,{status:'failed',finishedAt:new Date().toISOString(),finishReason:error.message,error},events);
+  private async fail(id: string, cause: unknown) {
+    const error = normalizeError(cause);
+    const run = await this.get(id);
+    if (isTerminal(run.status) || run.status === 'interrupted') return;
+    const events: NewRunEvent[] = [];
+    if (error.code === 'budget_exceeded') events.push({ type: 'budget.exceeded', actor: 'system', payload: { error, usage: run.usage } });
+    events.push({ type: 'run.failed', actor: 'system', payload: { error } });
+    await this.commit(id, { status: 'failed', finishedAt: new Date().toISOString(), finishReason: error.message, error }, events);
   }
 
   private launchFromActive(runId: string): void {
-    void this.options.store.listEvents(runId).then((events) => {
-      const started = events.find((event) => event.type === 'run.started');
-      const agent = (started?.payload as { agent: StartRunRequest['agent'] }).agent;
-      const active = this.active.get(runId);
-      if (active && !active.executing) this.launch(runId, agent);
-    }).catch(() => undefined);
+    const active = this.active.get(runId);
+    if (active && !active.executing) this.launch(runId, active.agent);
   }
 
   private launch(runId: string, agent: StartRunRequest['agent']): void {
     const active = this.active.get(runId);
     if (!active || active.executing) return;
     active.executing = true;
-    void this.execute(runId, agent).catch(async (error:unknown) => {
-      if (this.active.has(runId)) await this.fail(runId,active.abort.signal.reason instanceof JoymindError ? active.abort.signal.reason : error);
-    }).finally(() => {
-      const current = this.active.get(runId);
-      if (!current) return;
-      current.executing = false;
-      void this.get(runId).then((run) => {
-        if (isTerminal(run.status)) this.clear(runId);
-        else if (run.status === 'running' && this.active.get(runId) === current) this.launch(runId, agent);
-      }).catch(() => undefined);
-    });
+    void this.execute(runId, agent)
+      .catch(async (error: unknown) => {
+        if (this.active.has(runId))
+          await this.fail(runId, active.abort.signal.reason instanceof JoymindError ? active.abort.signal.reason : error);
+      })
+      .finally(() => {
+        const current = this.active.get(runId);
+        if (!current) return;
+        current.executing = false;
+        void this.get(runId)
+          .then((run) => {
+            if (run.status === 'cancelled') {
+              void this.commit(runId, {}, [{ type: 'run.stopped', actor: 'system', payload: {} }]).finally(() => this.clear(runId));
+            } else if (isTerminal(run.status)) this.clear(runId);
+            else if (run.status === 'running' && this.active.get(runId) === current) this.launch(runId, agent);
+          })
+          .catch(() => undefined);
+      });
   }
 
   private async execute(runId: string, agent: StartRunRequest['agent']): Promise<void> {
@@ -350,34 +634,122 @@ export class DefaultAgentRuntime implements AgentRuntime {
     while (true) {
       const run = await this.get(runId);
       if (isTerminal(run.status) || run.status === 'interrupted' || run.status === 'waiting_for_approval') return;
-      if (run.status === 'paused') { await this.wait(active); continue; }
+      if (run.status === 'paused') {
+        await this.wait(active);
+        continue;
+      }
       if (active.pendingCalls.length > 0) {
         if (await this.processPendingCalls(runId, agent)) return;
         continue;
       }
-      this.checkBudget(run,'model');
+      this.checkBudget(run, 'model');
       const capabilities = await provider.capabilities(agent.spec.model.model);
-      if (!capabilities.toolCalling) throw new JoymindError({ code: 'configuration_error', message: capabilities.limitation ?? 'Selected model does not support tool calling', retryable: false });
-      const descriptors = this.tools.list(agent.spec.tools.allow).map((tool) => ({ name: tool.name, description: tool.description, inputSchema: agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema }));
+      if (!capabilities.toolCalling)
+        throw new JoymindError({
+          code: 'configuration_error',
+          message: capabilities.limitation ?? 'Selected model does not support tool calling',
+          retryable: false,
+        });
+      const descriptors = this.tools
+        .list(agent.spec.tools.allow)
+        .map((tool) => ({
+          name: tool.name,
+          description: tool.description,
+          inputSchema: agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema,
+        }));
       const textParts: string[] = [];
       let usage = run.usage;
       let measured = false;
       let reason = 'stop';
       active.abort.signal.throwIfAborted();
-      const maxOutputTokens=Math.min(capabilities.maxOutputTokens ?? 4096,run.budget.maxTokens-usage.inputTokens-usage.outputTokens);
-      for await (const event of provider.stream({ model: agent.spec.model.model, messages: this.contexts.build(active.messages, capabilities), tools: descriptors, maxOutputTokens, signal: active.abort.signal })) {
+      const maxOutputTokens = Math.min(
+        capabilities.maxOutputTokens ?? Math.min(4096, Math.floor((capabilities.maxContextTokens ?? 32000) / 4)),
+        run.budget.maxTokens - usage.inputTokens - usage.outputTokens,
+      );
+      const correlationId = randomUUID();
+      const started = Date.now();
+      const history = [...active.messages];
+      if (active.decisions.length)
+        history.splice(2, 0, {
+          role: 'user',
+          content: 'Prior decisions for reference only (no new permissions): ' + JSON.stringify(active.decisions),
+        });
+      const messages = this.contexts.build(
+        history,
+        { ...capabilities, maxOutputTokens },
+        Math.ceil(Buffer.byteLength(JSON.stringify(descriptors)) / 2),
+      );
+      await this.commit(runId, {}, [
+        {
+          type: 'model.requested',
+          actor: 'system',
+          correlationId,
+          payload: { ...agent.spec.model, round: usage.steps + 1, maxOutputTokens, protocol: capabilities.protocol },
+        },
+      ]);
+      const onRetry = async (attempt: number, cause: string) => {
+        this.checkBudget(await this.get(runId), 'model');
         active.abort.signal.throwIfAborted();
-        if (event.type==='done') reason=event.reason;
-        if (event.type==='usage') measured=true;
-        if (event.type === 'text_delta') { textParts.push(event.text); await this.commit(runId, {}, [{ type: 'message.assistant.delta', actor: 'agent', payload: { text: event.text } }]); }
-        if (event.type === 'tool_call') {
-          const id = randomUUID();
-          const normalized = extractPermissionAssessment(event.call);
-          active.pendingCalls.push({ ...normalized.call, id });
-          if (normalized.assessment) active.permissionAssessments.set(id, normalized.assessment);
+        await this.commit(runId, {}, [{ type: 'model.retry', actor: 'system', correlationId, payload: { attempt, cause } }]);
+      };
+      let line = '';
+      const flush = async (final = false) => {
+        // Keep incomplete credentials together, while streaming ordinary text.
+        let end = final ? line.length : line.lastIndexOf('\n') + 1;
+        if (
+          !final &&
+          !end &&
+          line.length > 80 &&
+          !/authorization|bearer|basic|key|token|secret|password|cookie|sk-|ghp_|github_pat_|AKIA/i.test(line)
+        ) {
+          const reserve = Math.max(40, ...[...this.secrets].map((key) => key.length));
+          if (line.length > reserve) end = line.lastIndexOf(' ', line.length - reserve) + 1;
         }
-        if (event.type==='usage' && (![event.inputTokens,event.outputTokens].every(n=>Number.isSafeInteger(n)&&n>=0))) throw new JoymindError({code:'invalid_stream',message:'Invalid usage',retryable:false});
-        if (event.type === 'usage') usage = { ...usage, inputTokens: usage.inputTokens + event.inputTokens, outputTokens: usage.outputTokens + event.outputTokens };
+        if (!end) return;
+        const text = this.sanitize(line.slice(0, end));
+        line = line.slice(end);
+        await this.commit(runId, {}, [{ type: 'message.assistant.delta', actor: 'agent', correlationId, payload: { text } }]);
+      };
+      try {
+        for await (const event of provider.stream({
+          onRetry,
+          model: agent.spec.model.model,
+          messages,
+          tools: descriptors,
+          maxOutputTokens,
+          signal: active.abort.signal,
+        })) {
+          active.abort.signal.throwIfAborted();
+          if (event.type === 'done') reason = event.reason;
+          if (event.type === 'usage') measured = true;
+          if (event.type === 'text_delta') {
+            textParts.push(event.text);
+            line += event.text;
+            await flush();
+          }
+          if (event.type === 'tool_call') {
+            const id = randomUUID();
+            const normalized = extractPermissionAssessment(event.call);
+            active.pendingCalls.push({ ...normalized.call, id });
+            if (normalized.assessment) active.permissionAssessments.set(id, normalized.assessment);
+          }
+          if (event.type === 'usage' && ![event.inputTokens, event.outputTokens].every((n) => Number.isSafeInteger(n) && n >= 0))
+            throw new JoymindError({ code: 'invalid_stream', message: 'Invalid usage', retryable: false });
+          if (event.type === 'usage')
+            usage = { ...usage, inputTokens: usage.inputTokens + event.inputTokens, outputTokens: usage.outputTokens + event.outputTokens };
+        }
+        await flush(true);
+      } catch (error) {
+        if (this.active.has(runId))
+          await this.commit(runId, { usage }, [
+            {
+              type: 'model.failed',
+              actor: 'system',
+              correlationId,
+              payload: { error: normalizeError(error), durationMs: Date.now() - started },
+            },
+          ]);
+        throw error;
       }
       const afterModel = await this.get(runId);
       if (isTerminal(afterModel.status) || afterModel.status === 'interrupted') return;
@@ -386,19 +758,38 @@ export class DefaultAgentRuntime implements AgentRuntime {
         const afterPause = await this.get(runId);
         if (isTerminal(afterPause.status) || afterPause.status === 'interrupted') return;
       }
-      const text = textParts.join('');
+      const text = this.sanitize(textParts.join(''));
       const calls = [...active.pendingCalls];
       active.messages.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}) });
-      usage={...usage,steps:usage.steps+1,...(!measured?{usageUnknown:true}:{})};
+      usage = { ...usage, steps: usage.steps + 1, ...(!measured ? { usageUnknown: true } : {}) };
       await this.commit(runId, { usage }, [
-        { type: 'message.assistant.completed', actor: 'agent', payload: { content: text, toolCalls: calls, reason } },
-        {type:'budget.updated',actor:'system',payload:{usage,cost:'unpriced'}},
+        {
+          type: 'model.completed',
+          actor: 'system',
+          correlationId,
+          payload: {
+            reason,
+            durationMs: Date.now() - started,
+            usage: measured
+              ? { inputTokens: usage.inputTokens - run.usage.inputTokens, outputTokens: usage.outputTokens - run.usage.outputTokens }
+              : null,
+          },
+        },
+        { type: 'message.assistant.completed', correlationId, actor: 'agent', payload: { content: text, toolCalls: calls, reason } },
+        { type: 'budget.updated', correlationId, actor: 'system', payload: { usage, cost: 'unpriced' } },
       ]);
-      this.checkBudget({...run,usage},'settle');
-      if (['length','max_tokens','model_context_window_exceeded'].includes(reason)) throw new JoymindError({code:'length',message:'Model output truncated. Task incomplete.',retryable:false});
-      if (!['stop','end_turn','stop_sequence','tool_calls','tool_use'].includes(reason) || (!calls.length && ['tool_calls','tool_use'].includes(reason))) throw new JoymindError({code:'invalid_stream',message:'Unexpected model stop reason: '+reason,retryable:false});
+      this.checkBudget({ ...run, usage }, 'settle');
+      if (['length', 'max_tokens', 'model_context_window_exceeded'].includes(reason))
+        throw new JoymindError({ code: 'length', message: 'Model output truncated. Task incomplete.', retryable: false });
+      if (
+        !['stop', 'end_turn', 'stop_sequence', 'tool_calls', 'tool_use'].includes(reason) ||
+        (!calls.length && ['tool_calls', 'tool_use'].includes(reason))
+      )
+        throw new JoymindError({ code: 'invalid_stream', message: 'Unexpected model stop reason: ' + reason, retryable: false });
       if (calls.length === 0) {
-        await this.commit(runId, { status: 'completed', finishedAt: new Date().toISOString(), finishReason: 'Agent completed response' }, [{ type: 'run.completed', actor: 'system', payload: { content: text } }]);
+        await this.commit(runId, { status: 'completed', finishedAt: new Date().toISOString(), finishReason: 'Agent completed response' }, [
+          { type: 'run.completed', actor: 'system', payload: { content: text } },
+        ]);
         return;
       }
     }
@@ -419,18 +810,24 @@ export class DefaultAgentRuntime implements AgentRuntime {
       }
       const approvalId = active.approvalByCall.get(call.id);
       const approval = approvalId ? await this.options.store.getApproval(approvalId) : undefined;
-      this.checkBudget(run,'tool');
+      this.checkBudget(run, 'tool');
       active.abort.signal.throwIfAborted();
       let approved = active.approvedCalls.delete(call.id);
       if (approved) {
         const approvedCall = await this.options.store.getToolCall(call.id);
-        if (approval?.decision !== 'approved') throw new JoymindError({ code: 'conflict', message: 'Approval is no longer approved', retryable: false });
-        if (approvedCall.runId !== runId || approvedCall.toolName !== call.name || !isDeepStrictEqual(approvedCall.arguments, call.arguments)) {
+        if (approval?.decision !== 'approved')
+          throw new JoymindError({ code: 'conflict', message: 'Approval is no longer approved', retryable: false });
+        if (
+          approvedCall.runId !== runId ||
+          approvedCall.toolName !== call.name ||
+          !isDeepStrictEqual(approvedCall.arguments, this.sanitize(call.arguments))
+        ) {
           throw new JoymindError({ code: 'conflict', message: 'Approved tool call no longer matches the pending call', retryable: false });
         }
       }
       if (!approved && approval) {
-        if (approval.decision !== 'pending') throw new JoymindError({ code: 'conflict', message: 'Approval has already been consumed or rejected', retryable: false });
+        if (approval.decision !== 'pending')
+          throw new JoymindError({ code: 'conflict', message: 'Approval has already been consumed or rejected', retryable: false });
         if (run.status !== 'waiting_for_approval') await this.commit(runId, { status: 'waiting_for_approval' }, []);
         return true;
       }
@@ -438,91 +835,289 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const permissionMode = agent.spec.permissions.mode;
       const assessment = active.permissionAssessments.get(call.id);
       const definition = this.tools.get(call.name);
-      if (!agent.spec.tools.allow.includes(call.name) || ['network','external'].includes(definition.risk) || definition.capabilities.some(c=>/^(network|external)(:|$)/.test(c))) {
-        await this.commit(runId,{},[{type:'permission.denied',actor:'system',payload:{name:call.name,rule:'host-scope'}}]);
-        throw new JoymindError({code:'permission_denied',message:'Outside host permission scope',retryable:false});
+      if (
+        !agent.spec.tools.allow.includes(call.name) ||
+        ['network', 'external'].includes(definition.risk) ||
+        definition.capabilities.some((c) => /^(network|external)(:|$)/.test(c))
+      ) {
+        await this.commit(runId, {}, [{ type: 'permission.denied', actor: 'system', payload: { name: call.name, rule: 'host-scope' } }]);
+        throw new JoymindError({ code: 'permission_denied', message: 'Outside host permission scope', retryable: false });
       }
       const workspace = await this.options.store.getWorkspace(run.workspaceId);
-      const context={ workspacePath: workspace.rootPath, signal: active.abort.signal };
-      const preview:unknown = await definition.preview?.(definition.inputSchema.parse(call.arguments),context);
-      const target=call.name==='fs.write' && typeof preview==='object' && preview && 'resolved' in preview && typeof preview.resolved==='string' ? preview.resolved : '';
-      const bound=active.previews.get(call.id);
-      const stale=approved && (!bound || bound.version!==definition.version || bound.expires<=Date.now() || !isDeepStrictEqual(bound.preview,preview));
+      if (definition.risk !== 'read' && !isDeepStrictEqual(call.arguments, this.sanitize(call.arguments))) {
+        throw new JoymindError({
+          code: 'permission_denied',
+          message: 'Cannot execute a mutation with hidden credential arguments',
+          retryable: false,
+        });
+      }
+      const context = { workspacePath: workspace.rootPath, signal: active.abort.signal };
+      const preview: unknown = await definition.preview?.(definition.inputSchema.parse(call.arguments), context);
+      const target =
+        call.name === 'fs.write' && typeof preview === 'object' && preview && 'resolved' in preview && typeof preview.resolved === 'string'
+          ? preview.resolved
+          : '';
+      const bound = active.previews.get(call.id);
+      const stale =
+        approved &&
+        (!bound || bound.version !== definition.version || bound.expires <= Date.now() || !isDeepStrictEqual(bound.preview, preview));
       if (stale) {
         active.grantRequests.delete(call.id);
         active.approvalByCall.delete(call.id);
-        approved=false;
-        await this.commit(runId,{},[{type:'approval.invalidated',actor:'system',payload:{approvalId,reason:'Expired or changed preview'}}]);
+        approved = false;
+        await this.commit(runId, {}, [
+          { type: 'approval.invalidated', actor: 'system', payload: { approvalId, reason: 'Expired or changed preview' } },
+        ]);
       }
-      const grantUntil=target ? active.grants.get(target) ?? 0 : 0;
-      const rule=approved ? 'approved' : definition.risk==='read' ? 'read' :
-        stale || call.name==='fs.delete' || definition.risk==='execute' ? 'mandatory-review' :
-        grantUntil>Date.now() ? 'file-grant' :
-        permissionMode==='autonomous' || (permissionMode==='auto' && assessment?.decision==='execute') ? permissionMode : 'ask';
+      const grantUntil = target ? (active.grants.get(target) ?? 0) : 0;
+      const rule = approved
+        ? 'approved'
+        : definition.risk === 'read'
+          ? 'read'
+          : stale || call.name === 'fs.delete' || definition.risk === 'execute'
+            ? 'mandatory-review'
+            : grantUntil > Date.now()
+              ? 'file-grant'
+              : permissionMode === 'autonomous' || (permissionMode === 'auto' && assessment?.decision === 'execute')
+                ? permissionMode
+                : 'ask';
       const auditPermission = { rule, permissionMode, ...(assessment ? { assessment } : {}) };
       if (!approved) {
-        await this.options.store.upsertToolCall({ id: call.id, runId, toolName: call.name, status: 'requested', arguments: call.arguments, createdAt: now, updatedAt: now });
-        await this.commit(runId, {}, [{ type: 'tool.requested', actor: 'agent', payload: { toolCallId: call.id, name: call.name, arguments: call.arguments, ...auditPermission } }]);
+        await this.options.store.upsertToolCall({
+          id: call.id,
+          runId,
+          toolName: call.name,
+          status: 'requested',
+          arguments: this.sanitize(call.arguments),
+          createdAt: now,
+          updatedAt: now,
+        });
+        await this.commit(runId, {}, [
+          {
+            type: 'tool.requested',
+            actor: 'agent',
+            payload: { toolCallId: call.id, name: call.name, arguments: this.sanitize(call.arguments), ...auditPermission },
+          },
+        ]);
       }
-      if (rule==='ask' || rule==='mandatory-review') {
-        const diff = typeof preview === 'object' && preview !== null && 'diff' in preview && typeof preview.diff === 'string' ? preview.diff : undefined;
-        const expires = Date.now()+300000;
+      if (rule === 'ask' || rule === 'mandatory-review') {
+        const diff =
+          typeof preview === 'object' && preview !== null && 'diff' in preview && typeof preview.diff === 'string'
+            ? preview.diff
+            : undefined;
+        const expires = Date.now() + 300000;
         const expiresAt = new Date(expires).toISOString();
-        active.previews.set(call.id,{preview,version:definition.version,expires});
-        const newApproval: Approval = { expiresAt, id: randomUUID(), runId, toolCallId: call.id, decision: 'pending', scope: `tool:${call.name}`, createdAt: now };
+        active.previews.set(call.id, { preview, version: definition.version, expires });
+        const newApproval: Approval = {
+          expiresAt,
+          id: randomUUID(),
+          runId,
+          toolCallId: call.id,
+          decision: 'pending',
+          scope: `tool:${call.name}`,
+          createdAt: now,
+        };
         await this.options.store.createApproval(newApproval);
         active.approvalByCall.set(call.id, newApproval.id);
-        await this.options.store.upsertToolCall({ id: call.id, runId, toolName: call.name, status: 'waiting_for_approval', arguments: call.arguments, createdAt: now, updatedAt: now });
-        await this.commit(runId, { status: 'waiting_for_approval' }, [{ type: 'tool.approval_required', actor: 'system', payload: { approvalId: newApproval.id, toolCallId: call.id, name: call.name, arguments: call.arguments, risk: definition.risk, source:agent.metadata.id, toolVersion:definition.version, preview, expiresAt, ...auditPermission, ...(diff !== undefined ? { diff } : {}) } }]);
+        await this.options.store.upsertToolCall({
+          id: call.id,
+          runId,
+          toolName: call.name,
+          status: 'waiting_for_approval',
+          arguments: this.sanitize(call.arguments),
+          createdAt: now,
+          updatedAt: now,
+        });
+        await this.commit(runId, { status: 'waiting_for_approval' }, [
+          {
+            type: 'tool.approval_required',
+            actor: 'system',
+            payload: {
+              approvalId: newApproval.id,
+              toolCallId: call.id,
+              name: call.name,
+              arguments: this.sanitize(call.arguments),
+              risk: definition.risk,
+              source: agent.metadata.id,
+              toolVersion: definition.version,
+              preview,
+              expiresAt,
+              ...auditPermission,
+              ...(diff !== undefined ? { diff } : {}),
+            },
+          },
+        ]);
         return true;
       }
-      this.checkBudget(await this.get(runId),'tool');
+      this.checkBudget(await this.get(runId), 'tool');
       active.abort.signal.throwIfAborted();
-      await this.options.store.upsertToolCall({ id: call.id, runId, toolName: call.name, status: 'running', arguments: call.arguments, createdAt: now, updatedAt: now });
-      await this.commit(runId, {}, [{ type: 'tool.started', actor: 'tool', payload: { toolCallId: call.id, name: call.name, ...auditPermission } }]);
+      await this.options.store.upsertToolCall({
+        id: call.id,
+        runId,
+        toolName: call.name,
+        status: 'running',
+        arguments: this.sanitize(call.arguments),
+        createdAt: now,
+        updatedAt: now,
+      });
+      await this.commit(runId, {}, [
+        { type: 'tool.started', actor: 'tool', payload: { toolCallId: call.id, name: call.name, ...auditPermission } },
+      ]);
       active.abort.signal.throwIfAborted();
-      this.checkBudget(await this.get(runId),'tool');
-      const result = await this.tools.execute({ ...call, runId }, { ...context, expectedPreview:preview,
-        ...(approved && bound ? {validUntil:bound.expires} : rule==='file-grant'?{validUntil:grantUntil}:{}), approved: true }, agent.spec.tools.allow);
-      if (target && result.status==='success' && active.grantRequests.delete(call.id)) active.grants.set(target,Date.now()+300000);
+      this.checkBudget(await this.get(runId), 'tool');
+      const pending = { stdout: '', stderr: '' };
+      let output = Promise.resolve();
+      let liveBytes = 0;
+      const onOutput = (chunk: string, stream: 'stdout' | 'stderr' = 'stdout', final = false) => {
+        if (liveBytes >= 8192) return;
+        pending[stream] += chunk;
+        const end = final ? pending[stream].length : pending[stream].lastIndexOf('\n') + 1;
+        if (!end) return;
+        const text = this.sanitize(pending[stream].slice(0, end)).slice(0, 8192 - liveBytes);
+        liveBytes += text.length;
+        pending[stream] = pending[stream].slice(end);
+        output = output.then(async () => {
+          if (this.active.has(runId))
+            await this.commit(runId, {}, [
+              { type: 'tool.output', actor: 'tool', payload: { toolCallId: call.id, name: call.name, stream, text } },
+            ]);
+        });
+      };
+      let result = this.sanitize(
+        await this.tools.execute(
+          { ...call, runId },
+          {
+            ...context,
+            onOutput,
+            expectedPreview: preview,
+            ...(approved && bound ? { validUntil: bound.expires } : rule === 'file-grant' ? { validUntil: grantUntil } : {}),
+            approved: true,
+          },
+          agent.spec.tools.allow,
+        ),
+      );
+      onOutput('', 'stdout', true);
+      onOutput('', 'stderr', true);
+      await output;
+      if (!this.active.has(runId)) return true;
+      // Serialized tool outputs may themselves contain escaped JSON credentials.
+      for (const item of result.content) {
+        if (item.type !== 'text' || !item.text.startsWith('{')) continue;
+        try {
+          item.text = JSON.stringify(this.sanitize(JSON.parse(item.text) as unknown));
+        } catch {
+          /* plain text */
+        }
+      }
+      const content = result.content.map((c) => (c.type === 'text' ? c.text : c.artifactId)).join('\n');
+      const bytes = Buffer.byteLength(content);
+      if (this.options.store.saveOutput && (bytes > 8192 || result.metadata.truncated)) {
+        const saved = Buffer.from(content).subarray(0, 1048573).toString('utf8');
+        const artifact = await this.options.store.saveOutput(runId, call.id, saved);
+        result = {
+          ...result,
+          metadata: {
+            ...result.metadata,
+            truncated: true,
+            discardedBytes: (result.metadata.discardedBytes ?? 0) + Math.max(0, bytes - artifact.size),
+          },
+          content: [
+            { type: 'text', text: content.slice(0, 1024) + ' …' },
+            { type: 'artifact', artifactId: artifact.id },
+          ],
+        };
+        await this.commit(runId, {}, [{ type: 'artifact.created', actor: 'system', payload: { toolCallId: call.id, artifact } }]);
+      }
+      if (target && result.status === 'success' && active.grantRequests.delete(call.id)) active.grants.set(target, Date.now() + 300000);
       active.previews.delete(call.id);
       if (!this.active.has(runId)) return true;
       const usage = (await this.get(runId)).usage;
-      await this.commit(runId, { usage: { ...usage, toolCalls: usage.toolCalls + 1 } }, [{ type: result.status === 'success' ? 'tool.completed' : 'tool.failed', actor: 'tool', payload: { toolCallId: call.id, name: call.name, result } }]);
-      await this.options.store.upsertToolCall({ id: call.id, runId, toolName: call.name, status: result.status === 'success' ? 'success' : result.status, arguments: call.arguments, result, createdAt: now, updatedAt: new Date().toISOString() });
+      await this.commit(runId, { usage: { ...usage, toolCalls: usage.toolCalls + 1 } }, [
+        {
+          type: result.status === 'success' ? 'tool.completed' : 'tool.failed',
+          actor: 'tool',
+          payload: { toolCallId: call.id, name: call.name, result },
+        },
+      ]);
+      await this.options.store.upsertToolCall({
+        id: call.id,
+        runId,
+        toolName: call.name,
+        status: result.status === 'success' ? 'success' : result.status,
+        arguments: this.sanitize(call.arguments),
+        result,
+        createdAt: now,
+        updatedAt: new Date().toISOString(),
+      });
       active.approvalByCall.delete(call.id);
       active.permissionAssessments.delete(call.id);
-      active.messages.push({ role: 'tool', toolCallId: call.id, content: result.content.map((item) => item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`).join('\n') });
+      active.messages.push({
+        role: 'tool',
+        toolCallId: call.id,
+        content: result.content.map((item) => (item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`)).join('\n'),
+      });
       active.pendingCalls.shift();
-      const fingerprint=JSON.stringify([call.name,call.arguments,result.status,result.content]);
-      active.repeats=active.previousResult===fingerprint ? active.repeats+1 : 0;
-      active.previousResult=fingerprint;
-      if (active.repeats>=run.budget.maxNoProgressSteps) throw new JoymindError({code:'budget_exceeded',message:'Repeated identical tool results',retryable:false});
+      const fingerprint = JSON.stringify([call.name, this.sanitize(call.arguments), result.status, content]);
+      active.repeats = active.previousResult === fingerprint ? active.repeats + 1 : 0;
+      active.previousResult = fingerprint;
+      if (active.repeats >= run.budget.maxNoProgressSteps)
+        throw new JoymindError({ code: 'budget_exceeded', message: 'Repeated identical tool results', retryable: false });
     }
     return false;
   }
 
-  private checkBudget(run: RunSnapshot, operation:'tool'|'model'|'settle'): void {
+  private checkBudget(run: RunSnapshot, operation: 'tool' | 'model' | 'settle'): void {
     const budget: Budget = run.budget;
     const elapsed = (Date.now() - new Date(run.createdAt).getTime()) / 1000;
-    const tokens=run.usage.inputTokens+run.usage.outputTokens;
-    if ((operation==='model' && run.usage.steps>=budget.maxSteps) || (operation==='tool' && run.usage.toolCalls>=budget.maxToolCalls) || tokens>budget.maxTokens || (operation!=='settle' && tokens===budget.maxTokens) || elapsed>=budget.maxWallTimeSeconds) {
+    const tokens = run.usage.inputTokens + run.usage.outputTokens;
+    if (
+      (operation === 'model' && run.usage.steps >= budget.maxSteps) ||
+      (operation === 'tool' && run.usage.toolCalls >= budget.maxToolCalls) ||
+      tokens > budget.maxTokens ||
+      (operation !== 'settle' && tokens === budget.maxTokens) ||
+      elapsed >= budget.maxWallTimeSeconds
+    ) {
       throw new JoymindError({ code: 'budget_exceeded', message: 'Run budget exhausted', retryable: false });
     }
   }
 
   private wait(active: ActiveRun): Promise<void> {
-    if (!active.waiting) active.waiting = new Promise<void>((resolveWake) => { active.wake = () => { resolveWake(); active.waiting = undefined; }; });
+    if (!active.waiting)
+      active.waiting = new Promise<void>((resolveWake) => {
+        active.wake = () => {
+          resolveWake();
+          active.waiting = undefined;
+        };
+      });
     return active.waiting;
   }
 
-  private async commit(runId: string, patch: Partial<RunSnapshot>, events: NewRunEvent[], command?:RunCommand, decision?:Approval): Promise<RunEvent[]> {
+  private async commit(
+    runId: string,
+    patch: Partial<RunSnapshot>,
+    events: NewRunEvent[],
+    command?: RunCommand,
+    decision?: Approval,
+  ): Promise<RunEvent[]> {
     return this.serialize(runId, async () => {
       const run = await this.options.store.getRun(runId);
-      if (isTerminal(run.status) && !events.every(e=>['tool.completed','tool.failed'].includes(e.type))) return [];
+      if (
+        isTerminal(run.status) &&
+        !events.every((e) => ['tool.completed', 'tool.failed', 'artifact.created', 'model.failed', 'run.stopped'].includes(e.type))
+      )
+        return [];
       if (patch.status && patch.status !== run.status) assertTransition(run.status, patch.status);
-      const committed = await this.options.store.commit(runId, run.version, { ...patch, updatedAt: new Date().toISOString() }, events, command, decision);
-      for (const event of committed) this.bus.publish(event);
+      const committed = await this.options.store.commit(
+        runId,
+        run.version,
+        this.sanitize({ ...patch, updatedAt: new Date().toISOString() }),
+        this.sanitize(
+          events.map((e) => ({ ...e, correlationId: e.correlationId ?? (e.payload as { toolCallId?: string })?.toolCallId ?? runId })),
+        ),
+        command,
+        decision,
+      );
+
       return committed;
     });
   }
@@ -531,13 +1126,21 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const previous = this.locks.get(runId) ?? Promise.resolve();
     const result = previous.then(operation, operation);
     this.locks.set(runId, result);
-    try { return await result; } finally { if (this.locks.get(runId) === result) this.locks.delete(runId); }
+    try {
+      return await result;
+    } finally {
+      if (this.locks.get(runId) === result) this.locks.delete(runId);
+    }
   }
 
   private async serializeCommand<T>(runId: string, operation: () => Promise<T>): Promise<T> {
     const previous = this.commandLocks.get(runId) ?? Promise.resolve();
     const result = previous.then(operation, operation);
     this.commandLocks.set(runId, result);
-    try { return await result; } finally { if (this.commandLocks.get(runId) === result) this.commandLocks.delete(runId); }
+    try {
+      return await result;
+    } finally {
+      if (this.commandLocks.get(runId) === result) this.commandLocks.delete(runId);
+    }
   }
 }

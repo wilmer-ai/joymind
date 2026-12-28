@@ -19,6 +19,8 @@ export const initialAppState: AppState = { runs: {}, history: [], historyHasMore
 export type AppAction =
   | { type: 'select'; runId: string }
   | { type: 'snapshot'; snapshot: RunSnapshot }
+  | { type: 'events'; events: RunEvent[]; historical?: boolean }
+  | { type: 'forget'; ids: string[] }
   | { type: 'event'; event: RunEvent }
   | { type: 'history'; runs: RunSnapshot[]; hasMore: boolean; append: boolean }
   | { type: 'runError'; runId: string; message: string };
@@ -39,7 +41,7 @@ const eventStatuses: Record<string, RunStatus> = {
 function mergeHistory(history: RunSnapshot[], snapshot: RunSnapshot): RunSnapshot[] {
   const exists = history.some((run) => run.id === snapshot.id);
   const next = exists
-    ? history.map((run) => run.id === snapshot.id && run.version <= snapshot.version ? snapshot : run)
+    ? history.map((run) => (run.id === snapshot.id && run.version <= snapshot.version ? snapshot : run))
     : [...history, snapshot];
   return next.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
 }
@@ -51,19 +53,21 @@ function snapshotFromEvent(snapshot: RunSnapshot, event: RunEvent): RunSnapshot 
     const payload = event.payload as { error?: NormalizedError };
     error = payload.error;
   }
+  if (event.type === 'budget.updated') return { ...snapshot, usage: (event.payload as { usage: RunSnapshot['usage'] }).usage };
   if (!status && !error) return snapshot;
   return {
     ...snapshot,
     ...(status ? { status } : {}),
     ...(error ? { error } : {}),
-    ...(status && ['completed', 'failed', 'cancelled'].includes(status)
-      ? { finishedAt: event.occurredAt }
-      : {}),
+    ...(status && ['completed', 'failed', 'cancelled'].includes(status) ? { finishedAt: event.occurredAt } : {}),
   };
 }
 
 export function appReducer(state: AppState, action: AppAction): AppState {
-  if (action.type === 'select') return { ...state, selectedRunId: action.runId };
+  if (action.type === 'select') {
+    const selected = state.runs[action.runId];
+    return { ...state, selectedRunId: action.runId, runs: selected ? { [action.runId]: selected } : {} };
+  }
 
   if (action.type === 'history') {
     const byId = new Map(state.history.map((run) => [run.id, run]));
@@ -98,21 +102,36 @@ export function appReducer(state: AppState, action: AppAction): AppState {
     };
   }
 
-  const { event } = action;
-  if (!Number.isSafeInteger(event.seq) || event.seq < 1) return state;
-  const previous = state.runs[event.runId] ?? { events: [], seenSeq: {} };
-  if (previous.seenSeq[event.seq]) return state;
-  const events = [...previous.events, event].sort((left, right) => left.seq - right.seq);
-  const snapshot = previous.snapshot ? snapshotFromEvent(previous.snapshot, event) : undefined;
-  const nextRun: RunState = {
-    ...previous,
-    ...(snapshot ? { snapshot } : {}),
-    events,
-    seenSeq: { ...previous.seenSeq, [event.seq]: true },
-  };
-  return {
-    ...state,
-    runs: { ...state.runs, [event.runId]: nextRun },
-    ...(snapshot ? { history: mergeHistory(state.history, snapshot) } : {}),
-  };
+  if (action.type === 'forget') {
+    const runs = { ...state.runs };
+    for (const id of action.ids) delete runs[id];
+    return {
+      ...state,
+      runs,
+      selectedRunId: action.ids.includes(state.selectedRunId ?? '') ? '' : (state.selectedRunId ?? ''),
+      history: state.history.filter((r) => !action.ids.includes(r.id)),
+    };
+  }
+  const incoming = action.type === 'event' ? [action.event] : action.events;
+  const id = incoming[0]?.runId;
+  if (!id) return state;
+  const previous = state.runs[id] ?? { events: [], seenSeq: {} };
+  const seenSeq = { ...previous.seenSeq };
+  const fresh = incoming
+    .filter((e) => {
+      if (e.runId !== id || !Number.isSafeInteger(e.seq) || e.seq < 1 || seenSeq[e.seq]) return false;
+      seenSeq[e.seq] = true;
+      return true;
+    })
+    .sort((a, b) => a.seq - b.seq);
+  if (!fresh.length) return state;
+  const last = previous.events.at(-1)?.seq ?? 0;
+  const events = fresh[0]!.seq > last ? previous.events.concat(fresh) : fresh.concat(previous.events).sort((a, b) => a.seq - b.seq);
+  let snapshot = previous.snapshot;
+  if (action.type !== 'events' || !action.historical)
+    for (const event of fresh) {
+      if (snapshot && event.seq > last) snapshot = snapshotFromEvent(snapshot, event);
+    }
+  const nextRun: RunState = { ...previous, ...(snapshot ? { snapshot } : {}), events, seenSeq };
+  return { ...state, runs: { ...state.runs, [id]: nextRun }, ...(snapshot ? { history: mergeHistory(state.history, snapshot) } : {}) };
 }

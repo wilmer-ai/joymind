@@ -260,3 +260,12 @@ details pre { max-height: 310px; overflow: auto; margin: 7px 0 0; padding: 10px;
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
 }
+
+.history-navigation { display:grid; gap:8px; margin:0 0 12px; grid-template-columns: minmax(0,1fr); }
+.history-navigation select, .budget-fields select, .budget-fields input { width:100%; min-width:0; padding:7px; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink); }
+.history-actions { display:flex; gap:8px; flex-wrap:wrap; margin:16px 0; }
+.budget-fields { display:grid; grid-template-columns:repeat(auto-fit,minmax(135px,1fr)); gap:12px; margin:12px 0; }
+.budget-fields label { font-size:13px; display:grid; gap:6px; }
+.run-config { margin:10px 0; font-size:13px; color:var(--accent-dark); }
+.run-config summary, .tool-content summary { cursor:pointer; }
+.stream-output,.notice pre,.tool-content pre { overflow:auto; max-height:300px; white-space:pre-wrap; overflow-wrap:anywhere; }

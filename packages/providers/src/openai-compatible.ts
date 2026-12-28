@@ -124,6 +124,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         control,
         request.signal,
         this.secrets,
+        request.onRetry,
       );
       if (!response.body) throw invalidStream('OpenAI-compatible response had no body', this.secrets);
 

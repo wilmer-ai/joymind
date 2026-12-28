@@ -4,8 +4,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | 0.4.1 |
-| 对应 SPEC | JM-SPEC-001 0.4.1 |
+| 文档版本 | 0.4.2 |
+| 对应 SPEC | JM-SPEC-001 0.4.2 |
 | 当前阶段 | M2 多模型、权限模式、双语与发布验收 |
 | 目标 | 先交付可靠的单 Agent，再扩展桌面、Extension 和 Super Agent |
 
@@ -37,7 +37,7 @@
 
 [路线与原始验收标准](./docs/agent-backlog-2026-12-28.md)及[差距调研](./docs/agent-gap-analysis-2026-12-28.md)保留基线 134656a。下表按可复查的本次证据更新，早期阶段状态不替代发布签收。
 
-#### 第一批 · R01–R07 · 2026-12-28
+#### 第一批 · R01–R07 · 2026-12-28 · `f1c0129`
 
 | 编号 | 状态 | 交付与证据 |
 | --- | --- | --- |
@@ -50,6 +50,34 @@
 | R07 | done | v4 进程归属与转发、审批事务、双实例恢复。真实 Electron 取消在途 CLI 的反馈小于 500 ms，含迟到工具回归 |
 
 本机 macOS arm64、Node 22.24、pnpm 11.22。冻结安装、build、lint、10 个包 typecheck、test、test:e2e 和 eval 通过。单测及集成共 116 项（core 3、app 5、storage 21、providers 28、tools 23、runtime 25、cli 1、desktop 10），另有 Electron/CLI E2E 7 项和 scripted 基线 1 项。R14、R16–R18 的真实账号、备份与安装发布门槛保持开放。
+
+#### 第二批 · R08–R13 · 2026-12-28
+
+| 编号 | 状态 | 本地验收与证据 |
+| --- | --- | --- |
+| R08 · JM-M1-004 | done | 中英混合、并行工具整组裁剪、小窗口拒绝超长目标。重启后从同一会话追问可见上次目标、回答及文件审批决定，首条目标保持稳定 |
+| R09 · JM-M2-002/006 | done | 桌面按工作区、会话选取，单独继续或另起。删除先列 Run、外置产物、记录负载与空间，旧预览不可提交。跨目录续问被拒绝，删除会话后用户文件仍在 |
+| R10 · JM-M1-009、JM-M2-006 | done | 两端可选 coding-assistant 或 reviewer、调整五项预算与预览。只读 Agent 拒绝写入。非交互待批 5、配置错误 3、取消 2，JSON 行可解析 |
+| R11 · JM-M1-004/006/007、JM-M2-003/004/006 | done | 实际 Shell 的 stdout、stderr 增量先于结果到达，退出 3 与截断信息可查。大输出重开后可读，篡改摘要校验失败，删除会联动清理 |
+| R12 · JM-M0-005、JM-M2-002、JM-X-004 | done | SQL 和 Electron 实测 10 万事件，首屏只读尾页，倒序载入不重复、不回退终态。增加 CLI 被强制终止后的单实例接管 E2E |
+| R13 · JM-M0-005/006、JM-M1-010、JM-X-001 | done | 请求、重试、终止、预算、审批、工具和产物可关联。`report` 支持单次与跨任务统计。合成凭据覆盖分片消息、嵌套字段、数据库、事件、产物及统计 |
+
+验证入口包括 [Core 上下文](./packages/core/src/domain.test.ts)、[会话与审计](./packages/runtime/src/session.test.ts)、[SQLite 分页](./packages/storage/test/sqlite.test.ts)、[历史与性能 E2E](./packages/e2e/tests/history.spec.ts)、[双端与崩溃恢复](./packages/e2e/tests/shared-store.spec.ts) 和 [CLI](./packages/e2e/tests/cli.spec.ts)。
+
+**第二批复现方法与边界**
+
+- macOS 27.2.1、Apple M4、Node 22.24.0、pnpm 11.22.0，使用源码构建的 Electron。本机运行 `pnpm build`、`pnpm lint`、`pnpm typecheck`、`pnpm test`、`pnpm test:e2e`、`pnpm eval`。类型检查覆盖 10 个包。通过 126 项单元及集成测试（core 4、app 6、providers 28、storage 22、tools 23、runtime 31、cli 1、desktop 11），12 项 E2E，1 项 scripted 评测。重复执行的 E2E 不重复计数。
+- 设置保存与退出同时发生时，曾出现异步回调读取已释放运行时。改为只刷新目标变化的 Provider 并检查实例存活。设置、语言切换与关闭场景追加 IPC 错误断言并连续复跑 3 次。
+- 将最终源码复制到无 dist、node_modules 和项目构建缓存的独立目录，用 `pnpm install --frozen-lockfile` 安装（复用 pnpm 包缓存），构建并单独准备 Electron 后复跑 lint、typecheck、test（含 E2E）和 eval，全部通过。下表记录这次复验。
+- `JOYMIND_PERF=1` 启用 SPEC 第 21.1 节的阈值断言。冷启动按新进程和新用户目录到目标输入框可见计算，未清空系统缓存。本地操作按点击到标题首次渲染计算，事件延时按 SQLite 事件时间戳到首个可见回复帧计算。结果为最近秩 P95，样本小，仅代表本机。
+
+| 本地指标 | 样本数 | 本机 P95 | 目标 |
+| --- | ---: | ---: | ---: |
+| 新配置冷启动 | 5 | 638 ms | <3000 ms |
+| 本地反馈 | 20 | 24 ms | <100 ms |
+| 事件到界面 | 20 | 48 ms | <200 ms |
+
+R14 与 R15 的外部账号和真实评测不计入本批。当前环境未配置两条协议和 DeepSeek 的验收凭据。窗口按估算处理，脱敏只覆盖已知值和模式，外置产物应与数据库一起备份。R01 仍需干净 Windows CI，完整 P0 仍由 JM-M2-008 签收。
 
 ### 当前实施状态
 

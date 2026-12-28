@@ -3,8 +3,8 @@
 | 项目 | 内容 |
 | --- | --- |
 | 文档编号 | JM-SPEC-001 |
-| 文档版本 | 0.4.1 |
-| 状态 | Implemented（核心、动态模型目录、权限模式、通用偏好、Markdown 渲染与系统菜单；完整 P0 验收仍未完成） |
+| 文档版本 | 0.4.2 |
+| 状态 | 已实现两批本地功能与审计，完整 P0 发布验收仍未完成 |
 | 产品名称 | Joymind |
 | 技术路线 | TypeScript 全栈、React、Electron、SQLite、MCP |
 | 目标形态 | 本地优先的桌面 Agent 工具，同时提供 CLI |
@@ -428,17 +428,21 @@ export interface RunEvent<T = unknown> {
 
 ### 10.2 P0 Event 类型
 
-- `run.started`、`run.paused`、`run.resumed`、`run.completed`、`run.failed`、`run.cancelled`、`run.interrupted`
+- `run.started`、`run.paused`、`run.resumed`、`run.completed`、`run.failed`、`run.cancel_requested`、`run.cancelled`、`run.stopped`、`run.interrupted`
 - `message.user`、`message.assistant.delta`、`message.assistant.completed`
-- `model.requested`、`model.completed`、`model.failed`
+- `model.requested`、`model.completed`、`model.failed`、`model.retry`
 - `tool.requested`、`tool.approval_required`、`tool.started`、`tool.output`、`tool.completed`、`tool.failed`
-- `approval.approved`、`approval.rejected`
+- `approval.approved`、`approval.rejected`、`approval.invalidated`、`permission.revoked`、`permission.denied`
 - `artifact.created`
 - `budget.updated`、`budget.exceeded`
 
 ### 10.3 日志与隐私
 
 Event 必须满足查询和恢复需要，但不得默认持久化完整密钥、认证头或未脱敏环境变量。大文本和二进制内容存入 Artifact，Event 只保留引用、大小、媒体类型和摘要。
+
+模型轮次通过 correlationId 关联开始、重试次数、耗时、用量和结束原因。工具与产物通过 toolCallId 关联。取消状态表示停止调度，run.stopped 表示执行者已退出该轮执行，不代表外部副作用已撤销。取消后仍可追加已启动动作的结算。
+
+Run 持久化前过滤已注册长凭据、常见认证头、凭据字段、带认证的 URL 和常见密钥格式。流式文本在安全分界处输出，避免把拆包的认证头写入事件。含被遮蔽参数的变更操作被拒绝。过滤依赖已知值与模式，不能识别任意私密业务数据，不是本地数据库加密。分享诊断优先用 `report` 的数值和错误类别，避免直接分享数据库、完整事件与产物。
 
 ## 11. 模型 Provider 规范
 
@@ -614,7 +618,9 @@ export interface ToolResult {
 5. 历史摘要。
 6. 可选长期记忆或检索内容。
 
-裁剪时不得丢失未处理 ToolCall 与对应结果的配对关系。
+裁剪时不得丢失未处理 ToolCall 与对应结果的配对关系。按模型窗口预留输出额度和工具 schema，按序列化 UTF-8 字节数估算输入。并行 ToolCall 所属 assistant 消息与全部结果为一组。最新超长结果可缩为首尾摘要和产物引用。历史孤立结果只能作为不可信摘要。目标、审批决定或最新必需组无法容纳时报告 `context_overflow`，不发送不完整请求。
+
+桌面和 CLI 只在显式选择 Session 时续问，拒绝跨工作区或仍有活跃任务的会话。上下文限最近 4 个完成任务的目标、回答片段和各自最近 12 条决定相关记录。历史作为不可信用户资料，模型、工具权限、审批、预算均按新任务重新确定。默认另建 Session。
 
 ### 13.2 记忆分级
 
@@ -628,6 +634,8 @@ export interface ToolResult {
 ### 13.3 Artifact
 
 Artifact 用于保存大输出、文件、Diff、报告和结构化任务结果。每条记录包含 ID、来源 Run、媒体类型、大小、校验和、存储位置和可选保留期。
+
+内置 Shell 记录 stdout/stderr、退出码、耗时、截断及丢弃字节。默认合计捕获 64 KiB，最大 1 MiB。增量展示前 8192 个 UTF-16 代码单元，按行缓冲。工具结果超过 8 KiB 或底层标记截断时，事件内给出摘要，SQLite 适配器在数据库旁 `<db>.artifacts` 保存最多 1 MiB 的脱敏文本。读取仅接受受管 ID，复核大小与 SHA-256。超出捕获上限的原始内容无法复原。内存数据库的产物只在本次进程有效。
 
 P2 子 Agent 之间优先通过 Artifact 和明确消息交换结果，不共享可随意读写的隐藏内存。
 
@@ -644,8 +652,8 @@ metadata:
   name: Coding Assistant
 spec:
   model:
-    provider: default
-    model: user-selected
+    provider: scripted
+    model: scripted-default
   prompt:
     template: builtin://coding-assistant
   tools:
@@ -654,11 +662,14 @@ spec:
       - fs.list
       - fs.search
       - fs.write
+      - fs.delete
       - shell.exec
   budget:
     maxSteps: 40
     maxToolCalls: 60
-    maxWallTimeMinutes: 30
+    maxTokens: 200000
+    maxWallTimeSeconds: 1800
+    maxNoProgressSteps: 8
   permissions:
     mode: ask
   runtime:
@@ -860,6 +871,7 @@ Supervisor 只能在以下情况继续分解：
 | artifacts | id、run_id、kind、path、mime、size、checksum、created_at |
 | tasks（P2） | id、root_run_id、depends_on_json、status、assigned_run_id |
 | extensions | id、version、enabled、permissions_json、install_source |
+| owners、inbox、commands | 执行实例标识、进程号、待处理命令和去重记录 |
 | schema_migrations | version、applied_at |
 
 具体 SQL 由 Implementation 决定，但外键、唯一约束和索引必须满足以下要求：
@@ -882,7 +894,8 @@ Supervisor 只能在以下情况继续分解：
 
 - 数据目录遵循操作系统应用数据规范。
 - Workspace 文件不因创建 Session 而被复制到应用目录。
-- 支持删除 Session、Run 和关联 Artifact。
+- 支持删除 Session、Run 和关联 Artifact。两端先预览 Run ID、产物 ID 和字节数，记录大小是事件、工具与命令有效载荷的估算，不等于 SQLite 文件缩小量。确认时重算版本指纹，拒绝过期、活跃或有范围外依赖的删除。产物保留至主动删除历史。仅清理受管目录内的产物，不删除工作文件，不撤销外部操作。数据库删除与文件清理不跨介质原子提交，中途退出可能留下孤立文件。
+- 事件按 seq 递增读，每页至多 200 条。桌面首次加载尾页，可向前翻页，活动订阅从最后 seq 继续，每 30 ms 检查有无新数据。旧页不得覆盖新快照状态。断开或执行完成释放订阅。
 - 删除操作展示影响范围；外部工具已产生的副作用无法随数据库删除而撤销。
 - P1 支持脱敏导出和备份。
 
@@ -937,6 +950,14 @@ P0 最小命令：
 
 ```bash
 joymind run "任务描述" --workspace . --agent coding-assistant
+joymind run "只读检查" --workspace . --agent reviewer --max-steps 8 --max-wall-time-seconds 120 --preview
+joymind sessions
+joymind run "继续" --workspace . --session <session-id>
+joymind report [run-id]
+joymind artifact <artifact-id>
+joymind history session <session-id>
+joymind history session <session-id> --confirm <preview-revision>
+joymind providers probe <provider> [model]
 joymind runs list
 joymind runs show <run-id>
 joymind runs events <run-id>
@@ -949,7 +970,8 @@ joymind tools list
 - `--locale zh-CN|en-US` 与 `JOYMIND_LOCALE` 控制帮助、状态和审批提示；显式参数优先于环境变量，未知环境回退中文，参数仅接受两种枚举。
 - 交互审批必须在 TTY 中明确展示；非交互模式默认拒绝需要审批的工具，除非提供作用域明确的单次新文件授权。
 - CLI 与桌面端不得通过复制 Agent 循环实现。
-- 退出码至少区分成功、用户取消、执行失败、配置错误和需要审批。
+- 退出码 0 成功、1 执行失败、2 用户取消、3 配置错误、5 非交互待批。JSON 模式的 Run 和事件流每行一条，交互与诊断使用 stderr。
+- 桌面和 CLI 提供 coding-assistant、只读 reviewer 和五项正整数预算。最大值依次为模型轮数 1000、工具次数 1000、Token 总量 10000000、墙钟秒数 86400、连续重复次数 100。预览不发起模型请求。统计的成功率为完成数除以已结束和中断任务数，异常终止计失败与中断。审批率为批准次数除以有批准或拒绝决定的次数，分母为零显示 null。
 
 ## 20. 错误模型
 

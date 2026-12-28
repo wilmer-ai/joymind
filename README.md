@@ -4,7 +4,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 项目采用“**核心自控、外围复用**”的路线：自行实现 Agent 循环、任务状态、权限、上下文和恢复机制，复用成熟的模型协议、SQLite 与桌面生态，并为未来的 Super Agent 编排保留统一运行时。
 
-> **当前状态：权限模式与产品化版（0.4.0），不是完整 P0 发布。** 已实现 Core、CLI、Electron/React 桌面代码，以及三种权限审批模式、通用偏好、运行详略视图、安全 Markdown 渲染和中英文系统菜单；M3/M4 尚未实现。外部厂商真实 API、非 Windows 平台和签名安装包发布状态以验收记录为准。
+> **当前状态：基于 0.4.0 的开发版，完整 P0 待发布验收。** 已实现 Core、CLI、Electron/React 桌面代码，以及三种权限审批模式、通用偏好、运行详略视图、安全 Markdown 渲染和中英文系统菜单；M3/M4 尚未实现。外部厂商真实 API、非 Windows 平台和签名安装包发布状态以验收记录为准。
 
 ## 文档入口
 
@@ -27,8 +27,8 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 ### 权限审批模式与通用偏好
 
 - 支持三种权限模式：
-  - **询问（Ask）**：每个非只读工具调用都逐次审批，保持默认安全行为。
-  - **自动（Auto）**：Agent 对每个非只读调用显式给出 `execute`/`ask` 评估及原因；只有合法的 `execute` 才免审批，缺失、非法或选择 `ask` 时失败关闭并进入审批。
+  - **询问（Ask）**：默认逐次审批。可显式允许本任务在 5 分钟内写入同一文件，随时可撤销。
+  - **自动（Auto）**：Agent 对每个非只读调用显式给出 `execute`/`ask` 评估及原因；普通写入可凭合法的 `execute` 免审批，删除和 Shell 仍逐次确认，缺失、非法或选择 `ask` 时失败关闭并进入审批。
   - **自主（Autonomous）**：用户启动前委托本次 Run，普通文件写入可直接执行，删除与 Shell 每次确认，仍受 Workspace、工具白名单、预算、取消和工具安全策略约束。
 - Run 事件与快照记录本次实际权限模式；自动模式还记录评估原因，便于审计。
 - 通用偏好支持默认权限模式、运行过程“详细/简略”显示，以及工具时间线显隐；简略模式只隐藏已完成工具的参数、Diff 和输出摘要，审批卡片始终完整显示。
@@ -144,6 +144,16 @@ DeepSeek 示例：
 DEEPSEEK_API_KEY=<你的密钥> node packages/cli/dist/index.js run "检查当前项目" --workspace . --provider deepseek --model deepseek-flash --locale zh-CN
 ```
 
+桌面展开 Agent 配置可选只读审查员并调整预算。选择历史任务后点击“继续此会话”即可追问，默认情况下新任务独立建会话。删除前可预览受影响的任务与产物，工作文件保持不变。CLI 也可预览配置、查看会话、读取大输出和导出本地统计。
+
+```bash
+node packages/cli/dist/index.js run "检查依赖" --agent reviewer --max-steps 8 --max-wall-time-seconds 120 --preview
+node packages/cli/dist/index.js sessions --json
+node packages/cli/dist/index.js report --json
+```
+
+续问时在原工作区执行 `run "继续" --session <session-id>`，读取产物用 `artifact <artifact-id>`。用 `history session <session-id>` 或 `history run <run-id>` 预览清理范围，确认时在原命令后追加 `--confirm <revision>`。
+
 CLI 的 `run` 子命令同样支持 `--permission ask|auto|autonomous`（默认 `ask`）；权限模式会写入 AgentDefinition 与 Run 快照。全局批准参数已停用，单次创建指定新文件可使用 `--allow-write result.txt`。双轮工具能力探测用 `providers probe deepseek`，该命令会调用配置的远程服务。
 
 | Provider | 密钥环境变量 | Base URL 环境变量 |
@@ -166,10 +176,10 @@ Qwen 的在线获取还需要单独填写“模型列表 Base URL”，例如 `h
 ## 验证命令
 
 ```bash
+pnpm build
 pnpm lint
 pnpm typecheck
 pnpm test
-pnpm build
 pnpm test:e2e
 pnpm eval
 ```
@@ -186,7 +196,7 @@ E2E 使用独立临时 Workspace、数据库、桌面用户数据目录和本地
 - 默认不发送遥测；长期记忆和外部工具需要用户明确控制。
 - Provider 默认拒绝 HTTP 重定向，避免自定义认证头被转发到其他源。
 
-已知边界：当前路径校验不能抵御本地攻击者在校验和使用之间切换符号链接/junction 的竞态；不要把可被不可信进程并发修改的目录作为 Workspace，后续需要原生目录句柄或 OS Sandbox。CLI 与桌面使用同一默认数据库，但不提供跨进程实时事件推送；重新选择或刷新 Run 可读取最新事件。
+已知边界：当前路径校验不能抵御本地攻击者在校验和使用之间切换符号链接/junction 的竞态；不要把可被不可信进程并发修改的目录作为 Workspace，后续需要原生目录句柄或 OS Sandbox。CLI 与桌面通过共享 SQLite 轮询活动任务和命令。工具输出可能包含项目数据，分享前检查内容。外置产物位于数据库旁的 `.artifacts` 目录，备份时需一并保留。
 
 外部厂商 API（包括 DeepSeek）需要持有效密钥单独验收；自动化中的协议服务是本地 HTTP/SSE 测试服务器，不代表外部厂商已验证。模型预设不是实时模型目录，若厂商调整模型，可直接输入新的模型 ID。
 

@@ -3,16 +3,34 @@ import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
-import { agentDefinitionSchema, defaultAgent, normalizeError } from '@joymind/core';
-import type { RunCommand, RunEvent } from '@joymind/core';
+import { agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
+import type { RunCommand } from '@joymind/core';
 import {
-  createModelProvider, probeTools, getProviderDefinition, listProviderModels, providerCatalog, remoteProviderIds, testModelConnection,
+  createModelProvider,
+  probeTools,
+  getProviderDefinition,
+  listProviderModels,
+  providerCatalog,
+  remoteProviderIds,
+  testModelConnection,
 } from '@joymind/providers';
 import type { RemoteProviderId } from '@joymind/providers';
 import { z } from 'zod';
 import {
-  channels, commandSchema, connectionTestSchema, externalOpenSchema, getRunSchema, listRunsSchema, modelListSchema, preferencesInputSchema,
-  secretDeleteSchema, secretSaveSchema, startRunSchema, subscribeSchema, unsubscribeSchema,
+  channels,
+  historyTargetSchema,
+  commandSchema,
+  connectionTestSchema,
+  externalOpenSchema,
+  getRunSchema,
+  listRunsSchema,
+  modelListSchema,
+  preferencesInputSchema,
+  secretDeleteSchema,
+  secretSaveSchema,
+  startRunSchema,
+  subscribeSchema,
+  unsubscribeSchema,
 } from './contracts.js';
 import { applicationMenuTemplate } from './menu.js';
 import type { MenuLocale } from './menu.js';
@@ -23,7 +41,6 @@ import type { JoymindRuntimeContext } from '@joymind/runtime';
 type SecretProvider = RemoteProviderId;
 
 interface ActiveSubscription {
-  iterator: AsyncIterator<RunEvent>;
   stop: () => void;
 }
 
@@ -38,7 +55,7 @@ if (process.env.JOYMIND_USER_DATA) app.setPath('userData', resolve(process.env.J
 
 function failure(error: unknown): Error {
   const normalized = normalizeError(error);
-  return new Error(normalized.message);
+  return new Error(redactText(normalized.message));
 }
 
 function broadcastMenuAction(action: string, locale?: MenuLocale): void {
@@ -53,9 +70,14 @@ function installLocalizedMenu(locale: MenuLocale): void {
     newTask: () => broadcastMenuAction('new-task'),
     openSettings: () => broadcastMenuAction('open-settings'),
     selectWorkspace: () => broadcastMenuAction('select-workspace'),
-    setLocale: (next) => { void changeMenuLocale(next); },
+    setLocale: (next) => {
+      void changeMenuLocale(next);
+    },
     about: () => {
-      const message = locale === 'zh-CN' ? `Joymind ${app.getVersion()}\n本地优先、可审计的 Agent 工具。` : `Joymind ${app.getVersion()}\nA local-first, auditable agent tool.`;
+      const message =
+        locale === 'zh-CN'
+          ? `Joymind ${app.getVersion()}\n本地优先、可审计的 Agent 工具。`
+          : `Joymind ${app.getVersion()}\nA local-first, auditable agent tool.`;
       const owner = BrowserWindow.getFocusedWindow();
       const options = { type: 'info' as const, title: 'Joymind', message };
       if (owner) void dialog.showMessageBox(owner, options);
@@ -115,47 +137,54 @@ function subscribe(event: IpcMainInvokeEvent, input: z.infer<typeof subscribeSch
   if (!context) throw new Error('Runtime 尚未就绪。');
   const sender = event.sender;
   stopSubscription(sender, input.subscriptionId);
-  const iterator = context.runtime.events(input.runId, input.afterSeq)[Symbol.asyncIterator]();
+  const controller = new AbortController();
+  const pages = context.runtime.pages(input.runId, input.afterSeq, controller.signal);
   const current = senderSubscriptions(sender);
-  const subscription: ActiveSubscription = {
-    iterator,
-    stop: () => {
-      if (iterator.return) void iterator.return().catch(() => undefined);
-    },
-  };
+  const subscription: ActiveSubscription = { stop: () => controller.abort() };
   current.set(input.subscriptionId, subscription);
 
   void (async () => {
     try {
-      while (current.get(input.subscriptionId) === subscription) {
-        const next = await iterator.next();
-        if (next.done) break;
-        if (!sender.isDestroyed()) sender.send(channels.event, { subscriptionId: input.subscriptionId, event: next.value });
-        if (['run.completed', 'run.failed', 'run.cancelled'].includes(next.value.type)) break;
+      for await (const events of pages) {
+        if (sender.isDestroyed() || current.get(input.subscriptionId) !== subscription) break;
+        sender.send(channels.event, { subscriptionId: input.subscriptionId, events });
       }
     } catch (error) {
       if (!sender.isDestroyed() && current.get(input.subscriptionId) === subscription) {
         sender.send(channels.subscriptionError, { subscriptionId: input.subscriptionId, error: normalizeError(error) });
       }
     } finally {
-      if (current.get(input.subscriptionId) === subscription) current.delete(input.subscriptionId);
+      if (current.get(input.subscriptionId) === subscription) {
+        current.delete(input.subscriptionId);
+        if (!sender.isDestroyed()) sender.send('joymind:subscription-ended', input.subscriptionId);
+      }
     }
   })();
 }
 
 async function registerProvider(provider: SecretProvider, apiKey?: string): Promise<void> {
-  if (!context) throw new Error('Runtime is not ready.');
+  const owner = context;
+  if (!owner || closing) return;
   const definition = getProviderDefinition(provider);
   const saved = await preferences.get();
   const environmentKey = definition.apiKeyEnv ? process.env[definition.apiKeyEnv] : undefined;
-  const baseUrl = saved.baseUrls[provider]
-    ?? (definition.baseUrlEnv ? process.env[definition.baseUrlEnv] : undefined)
-    ?? definition.defaultBaseUrl;
-  if (!baseUrl) return;
-  const resolvedKey = apiKey ?? await secrets.get(provider) ?? environmentKey;
-  context.runtime.registerProvider(provider, createModelProvider({
-    provider, baseUrl, ...(resolvedKey ? { apiKey: resolvedKey } : {}),
-  }));
+  const baseUrl =
+    saved.baseUrls[provider] ?? (definition.baseUrlEnv ? process.env[definition.baseUrlEnv] : undefined) ?? definition.defaultBaseUrl;
+  if (!baseUrl) {
+    owner.runtime.unregisterProvider(provider);
+    return;
+  }
+  const resolvedKey = apiKey ?? (await secrets.get(provider)) ?? environmentKey;
+  if (closing || owner !== context) return;
+  if (resolvedKey) owner.runtime.protectCredential(resolvedKey);
+  owner.runtime.registerProvider(
+    provider,
+    createModelProvider({
+      provider,
+      baseUrl,
+      ...(resolvedKey ? { apiKey: resolvedKey } : {}),
+    }),
+  );
 }
 
 async function registerAllProviders(): Promise<void> {
@@ -166,14 +195,23 @@ async function confirmDestination(id: SecretProvider, url?: string, list?: strin
   const saved = await preferences.get();
   const def = getProviderDefinition(id);
   const current = saved.baseUrls[id] ?? (def.baseUrlEnv ? process.env[def.baseUrlEnv] : undefined) ?? def.defaultBaseUrl;
-  for (const [target, original] of [[url,current],[list,saved.modelListBaseUrls[id]]]) {
+  for (const [target, original] of [
+    [url, current],
+    [list, saved.modelListBaseUrls[id]],
+  ]) {
     if (!target || target === original) continue;
     const parsed = new URL(target);
-    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Invalid provider URL');
+    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash)
+      throw new Error('Invalid provider URL');
     const zh = activeLocale === 'zh-CN';
-    const result = await dialog.showMessageBox({ type:'warning', buttons:zh ? ['取消','允许'] : ['Cancel','Allow'], cancelId:0, defaultId:0,
+    const result = await dialog.showMessageBox({
+      type: 'warning',
+      buttons: zh ? ['取消', '允许'] : ['Cancel', 'Allow'],
+      cancelId: 0,
+      defaultId: 0,
       message: zh ? '新地址将收到凭据或任务数据。确认信任该地址？' : 'Trust this new destination for credentials or task data?',
-      detail: `${id}  ${original ?? '—'} → ${parsed.href}` });
+      detail: `${id}  ${original ?? '—'} → ${parsed.href}`,
+    });
     if (result.response !== 1) throw new Error(zh ? '地址变更已取消' : 'Destination change cancelled');
   }
 }
@@ -182,40 +220,64 @@ async function resolveProviderConnection(input: z.infer<typeof modelListSchema>)
   const definition = getProviderDefinition(input.provider);
   const saved = await preferences.get();
   await confirmDestination(input.provider, input.baseUrl, input.modelListBaseUrl);
-  const apiKey = input.apiKey ?? await secrets.get(input.provider)
-    ?? (definition.apiKeyEnv ? process.env[definition.apiKeyEnv] : undefined);
-  const baseUrl = (input.baseUrl || saved.baseUrls[input.provider])
-    ?? (definition.baseUrlEnv ? process.env[definition.baseUrlEnv] : undefined)
-    ?? definition.defaultBaseUrl;
+  const apiKey =
+    input.apiKey ?? (await secrets.get(input.provider)) ?? (definition.apiKeyEnv ? process.env[definition.apiKeyEnv] : undefined);
+  const baseUrl =
+    (input.baseUrl || saved.baseUrls[input.provider]) ??
+    (definition.baseUrlEnv ? process.env[definition.baseUrlEnv] : undefined) ??
+    definition.defaultBaseUrl;
   const modelListBaseUrl = input.modelListBaseUrl || saved.modelListBaseUrls[input.provider];
   return {
-    provider: input.provider, ...(apiKey ? { apiKey } : {}), ...(baseUrl ? { baseUrl } : {}),
+    provider: input.provider,
+    ...(apiKey ? { apiKey } : {}),
+    ...(baseUrl ? { baseUrl } : {}),
     ...(modelListBaseUrl ? { modelListBaseUrl } : {}),
   };
 }
 
 function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: ProviderSecretStore): void {
+  const { store, runtime } = runtimeContext;
+  handle(channels.navigation, z.undefined(), async () => ({
+    workspaces: await store.listWorkspaces(),
+    sessions: await store.listSessions(),
+  }));
+  handle(channels.tail, getRunSchema.extend({ before: z.number().int().positive().optional() }), async (_, input) =>
+    store.tail(input.runId, input.before),
+  );
+  handle(channels.output, z.string().uuid(), async (_, id) => store.readOutput(id));
+  handle(channels.report, z.string().uuid().optional(), async (_, id) => runtime.report(id));
+  handle(channels.historyPreview, historyTargetSchema, async (_, input) => store.previewHistory(input));
+  handle(channels.historyDelete, z.object({ target: historyTargetSchema, revision: z.string().length(64) }).strict(), async (_, input) =>
+    store.deleteHistory(input.target, input.revision),
+  );
   handle(channels.startRun, startRunSchema, async (_event, input) => {
-    const agent = structuredClone(defaultAgent);
+    const agent = selectAgent(input.agent);
+    if (input.budget) agent.spec.budget = input.budget;
     agent.spec.model = { provider: input.provider, model: input.model };
     agent.spec.permissions.mode = input.permissionMode;
     const saved = await preferences.get();
     await preferences.save({
-      ...saved, workspacePath: input.workspacePath, provider: input.provider, permissionMode: input.permissionMode,
+      ...saved,
+      workspacePath: input.workspacePath,
+      provider: input.provider,
+      permissionMode: input.permissionMode,
       models: { ...saved.models, [input.provider]: input.model },
     });
     return runtimeContext.runtime.start({
       workspacePath: input.workspacePath,
+      ...(input.sessionId ? { sessionId: input.sessionId } : {}),
       goal: input.goal,
       agent: agentDefinitionSchema.parse(agent),
     });
   });
   handle(channels.getRun, getRunSchema, async (_event, input) => runtimeContext.runtime.get(input.runId));
   handle(channels.listRuns, listRunsSchema, async (_event, input) => {
-    const runs = await runtimeContext.store.listRuns(input.offset + input.limit + 1);
-    return { runs: runs.slice(input.offset, input.offset + input.limit), hasMore: runs.length > input.offset + input.limit };
+    const runs = await store.listPage(input.limit + 1, input.offset, input.sessionId, input.workspaceId);
+    return { runs: runs.slice(0, input.limit), hasMore: runs.length > input.limit };
   });
-  handle(channels.command, commandSchema, async (_event, input) => runtimeContext.runtime.command(input.runId, input.command as RunCommand));
+  handle(channels.command, commandSchema, async (_event, input) =>
+    runtimeContext.runtime.command(input.runId, input.command as RunCommand),
+  );
   handle(channels.subscribe, subscribeSchema, async (event, input) => {
     subscribe(event, input);
     return { subscribed: true };
@@ -228,23 +290,29 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
   handle(channels.secretSettings, z.undefined(), async () => secretStore.settings());
   handle(channels.preferencesGet, z.undefined(), async () => preferences.get());
   handle(channels.preferencesSave, preferencesInputSchema, async (_event, input) => {
-    for (const id of remoteProviderIds()) await confirmDestination(id, input.baseUrls[id], input.modelListBaseUrls[id]);
+    const previous = await preferences.get();
+    const changed = remoteProviderIds().filter(
+      (id) => previous.baseUrls[id] !== input.baseUrls[id] || previous.modelListBaseUrls[id] !== input.modelListBaseUrls[id],
+    );
+    for (const id of changed) await confirmDestination(id, input.baseUrls[id], input.modelListBaseUrls[id]);
     const saved = await preferences.save(input);
     installLocalizedMenu(saved.locale);
-    if (context) await registerAllProviders();
+    for (const id of changed) await registerProvider(id);
     return saved;
   });
   handle(channels.workspaceSelect, z.undefined(), async (event) => {
     const owner = BrowserWindow.fromWebContents(event.sender);
     const options = { properties: ['openDirectory', 'createDirectory'] as Array<'openDirectory' | 'createDirectory'> };
     const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
-    return { path: result.canceled ? null : result.filePaths[0] ?? null };
+    return { path: result.canceled ? null : (result.filePaths[0] ?? null) };
   });
   handle(channels.externalOpen, externalOpenSchema, async (_event, input) => {
     await shell.openExternal(input.url);
     return { opened: true };
   });
-  handle(channels.probeTools, connectionTestSchema, async (_event, input) => probeTools(await resolveProviderConnection(input), input.model));
+  handle(channels.probeTools, connectionTestSchema, async (_event, input) =>
+    probeTools(await resolveProviderConnection(input), input.model),
+  );
   handle(channels.connectionTest, connectionTestSchema, async (_event, input) => {
     await testModelConnection(await resolveProviderConnection(input), input.model);
     return { connected: true };
@@ -311,7 +379,8 @@ app.on('window-all-closed', () => {
 });
 
 app.on('activate', () => {
-  if (context && BrowserWindow.getAllWindows().length === 0) void createWindow().catch((error: unknown) => dialog.showErrorBox('Joymind', failure(error).message));
+  if (context && BrowserWindow.getAllWindows().length === 0)
+    void createWindow().catch((error: unknown) => dialog.showErrorBox('Joymind', failure(error).message));
 });
 
 app.on('before-quit', (event) => {
@@ -319,15 +388,22 @@ app.on('before-quit', (event) => {
   if (!context || closing) return;
   event.preventDefault();
   const current = context;
-  closing = current.close().catch(() => undefined).finally(() => {
-    context = undefined;
-    app.quit();
-  });
+  closing = current
+    .close()
+    .catch(() => undefined)
+    .finally(() => {
+      context = undefined;
+      app.quit();
+    });
 });
 
 void initialize().catch((error: unknown) => {
-  const message = error instanceof Error ? error.stack ?? error.message : String(error);
-  try { writeFileSync(join(app.getPath('userData'), 'startup-error.log'), message, { encoding: 'utf8', mode: 0o600 }); } catch { /* Keep the startup dialog as the final fallback. */ }
+  const message = error instanceof Error ? (error.stack ?? error.message) : String(error);
+  try {
+    writeFileSync(join(app.getPath('userData'), 'startup-error.log'), redactText(message), { encoding: 'utf8', mode: 0o600 });
+  } catch {
+    /* Keep the startup dialog as the final fallback. */
+  }
   dialog.showErrorBox(
     activeLocale === 'zh-CN' ? 'Joymind 启动失败' : 'Joymind failed to start',
     activeLocale === 'zh-CN'

@@ -1,11 +1,35 @@
 import { describe, expect, it } from 'vitest';
-import { commandSchema, connectionTestSchema, preferencesInputSchema, secretSaveSchema, startRunSchema, subscribeSchema } from './contracts.js';
+import {
+  commandSchema,
+  connectionTestSchema,
+  preferencesInputSchema,
+  secretSaveSchema,
+  startRunSchema,
+  subscribeSchema,
+} from './contracts.js';
 
 describe('desktop IPC schemas', () => {
   it('rejects unknown fields and malformed run commands', () => {
-    expect(() => startRunSchema.parse({ workspacePath: '.', goal: 'test', provider: 'scripted', model: 'scripted-default', permissionMode: 'ask', apiKey: 'not-allowed' })).toThrow();
+    expect(() =>
+      startRunSchema.parse({
+        workspacePath: '.',
+        goal: 'test',
+        provider: 'scripted',
+        model: 'scripted-default',
+        permissionMode: 'ask',
+        apiKey: 'not-allowed',
+      }),
+    ).toThrow();
     expect(() => commandSchema.parse({ runId: 'run', command: { commandId: 'command', type: 'approve' } })).toThrow();
     expect(() => subscribeSchema.parse({ subscriptionId: 'sub', runId: 'run', afterSeq: -1 })).toThrow();
+  });
+
+  it('requires a per-run delegation and rejects malformed budget or agent', () => {
+    const base = { workspacePath: '.', goal: 'goal', model: 'offline', provider: 'scripted', permissionMode: 'autonomous' };
+    expect(() => startRunSchema.parse(base)).toThrow();
+    expect(startRunSchema.parse({ ...base, delegated: true }).permissionMode).toBe('autonomous');
+    expect(() => startRunSchema.parse({ ...base, delegated: true, budget: { maxSteps: -1 } })).toThrow();
+    expect(() => startRunSchema.parse({ ...base, delegated: true, agent: 'custom' })).toThrow();
   });
 
   it('accepts provider secrets only through the dedicated schema', () => {
@@ -16,15 +40,30 @@ describe('desktop IPC schemas', () => {
   });
 
   it('validates bilingual preferences and DeepSeek connection settings', () => {
-    expect(preferencesInputSchema.parse({
-      locale: 'en-US', workspacePath: 'C:\\Projects\\demo', provider: 'deepseek',
-      models: { deepseek: 'deepseek-v4-pro' }, baseUrls: { deepseek: 'https://api.deepseek.com' },
-      modelListBaseUrls: { qwen: 'https://workspace.cn-beijing.maas.aliyuncs.com' },
-      permissionMode: 'auto', runDetail: 'compact', showToolTimeline: false,
-    })).toMatchObject({ locale: 'en-US', provider: 'deepseek' });
+    expect(
+      preferencesInputSchema.parse({
+        locale: 'en-US',
+        workspacePath: 'C:\\Projects\\demo',
+        provider: 'deepseek',
+        models: { deepseek: 'deepseek-v4-pro' },
+        baseUrls: { deepseek: 'https://api.deepseek.com' },
+        modelListBaseUrls: { qwen: 'https://workspace.cn-beijing.maas.aliyuncs.com' },
+        permissionMode: 'auto',
+        runDetail: 'compact',
+        showToolTimeline: false,
+      }),
+    ).toMatchObject({ locale: 'en-US', provider: 'deepseek' });
     expect(connectionTestSchema.parse({ provider: 'deepseek', model: 'deepseek-flash' })).toMatchObject({ provider: 'deepseek' });
-    expect(connectionTestSchema.parse({ provider: 'qwen', model: 'qwen3.7-plus', modelListBaseUrl: 'https://workspace.cn-beijing.maas.aliyuncs.com' })).toMatchObject({ provider: 'qwen' });
+    expect(
+      connectionTestSchema.parse({
+        provider: 'qwen',
+        model: 'qwen3.7-plus',
+        modelListBaseUrl: 'https://workspace.cn-beijing.maas.aliyuncs.com',
+      }),
+    ).toMatchObject({ provider: 'qwen' });
     expect(() => connectionTestSchema.parse({ provider: 'deepseek', model: 'x', baseUrl: 'not-a-url' })).toThrow();
-    expect(() => preferencesInputSchema.parse({ locale: 'fr-FR', workspacePath: '', provider: 'openai', models: {}, baseUrls: {} })).toThrow();
+    expect(() =>
+      preferencesInputSchema.parse({ locale: 'fr-FR', workspacePath: '', provider: 'openai', models: {}, baseUrls: {} }),
+    ).toThrow();
   });
 });

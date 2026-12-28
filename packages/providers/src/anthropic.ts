@@ -132,6 +132,7 @@ export class AnthropicProvider implements ModelProvider {
         control,
         request.signal,
         this.secrets,
+        request.onRetry,
       );
       if (!response.body) throw invalidStream('Anthropic response had no body', this.secrets);
 

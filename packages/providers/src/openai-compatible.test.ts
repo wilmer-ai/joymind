@@ -77,7 +77,9 @@ describe('OpenAICompatibleProvider', () => {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end('data: [DONE]\n\n');
     }, async (baseUrl) => {
-      const events = await collect(provider(baseUrl).stream(modelRequest()));
+      const retries:string[]=[];
+      const events = await collect(provider(baseUrl).stream({...modelRequest(),onRetry:async(attempt,reason)=>{retries.push(attempt+' '+reason);}}));
+      expect(retries).toEqual(['1 429']);
       expect(events).toEqual([{ type: 'done', reason: 'stop' }]);
       expect(attempts).toBe(2);
     });

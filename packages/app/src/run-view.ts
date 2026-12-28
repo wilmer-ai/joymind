@@ -15,6 +15,8 @@ export interface ToolView {
   status: string;
   risk?: string;
   firstSeq: number;
+  stdout?: string;
+  stderr?: string;
   startedAt?: string;
   updatedAt: string;
   result?: ToolResult;
@@ -34,7 +36,7 @@ export interface ApprovalView {
 }
 
 function record(value: unknown): Record<string, unknown> {
-  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+  return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
 function text(value: unknown): string {
@@ -51,7 +53,7 @@ export function deriveRunView(events: RunEvent[]): {
   const approvals = new Map<string, ApprovalView>();
   let draft: MessageView | undefined;
 
-  for (const event of [...events].sort((left, right) => left.seq - right.seq)) {
+  for (const event of events) {
     const payload = record(event.payload);
     if (event.type === 'message.user') {
       messages.push({ id: event.id, role: 'user', content: text(payload.content), completed: true, seq: event.seq });
@@ -87,7 +89,11 @@ export function deriveRunView(events: RunEvent[]): {
         tool.name = text(payload.name) || tool.name;
         if (payload.arguments !== undefined) tool.arguments = payload.arguments;
         tool.updatedAt = event.occurredAt;
-        if (event.type === 'tool.approval_required') {
+        if (event.type === 'tool.output') {
+          const stream = payload.stream === 'stderr' ? 'stderr' : 'stdout';
+          tool[stream] = (tool[stream] ?? '') + text(payload.text);
+          tool.status = 'running';
+        } else if (event.type === 'tool.approval_required') {
           tool.status = 'waiting_for_approval';
           const risk = text(payload.risk);
           if (risk) tool.risk = risk;
@@ -108,9 +114,11 @@ export function deriveRunView(events: RunEvent[]): {
     if (event.type === 'tool.approval_required') {
       const id = text(payload.approvalId);
       if (id) {
-        const { resolved, entries, bytes } = (payload.preview ?? {}) as { resolved?: string; entries?: number; bytes?:number };
+        const { resolved, entries, bytes } = (payload.preview ?? {}) as { resolved?: string; entries?: number; bytes?: number };
         approvals.set(id, {
-          details: [payload.source,payload.toolVersion,resolved,entries ? `${entries} / ${bytes} B` : undefined,payload.expiresAt].filter(Boolean).join(' · '),
+          details: [payload.source, payload.toolVersion, resolved, entries ? `${entries} / ${bytes} B` : undefined, payload.expiresAt]
+            .filter(Boolean)
+            .join(' · '),
           id,
           toolCallId: text(payload.toolCallId),
           name: text(payload.name),
@@ -148,7 +156,7 @@ export function formatJson(value: unknown): string {
 
 export function toolOutput(result: ToolResult | undefined): string {
   if (!result) return '';
-  return result.content.map((item) => item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`).join('\n');
+  return result.content.map((item) => (item.type === 'text' ? item.text : `[Artifact ${item.artifactId}]`)).join('\n');
 }
 
 export function writeDiff(result: ToolResult | undefined): string | undefined {

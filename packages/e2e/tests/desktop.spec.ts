@@ -57,6 +57,7 @@ test('Electron runs a real approved workspace write without exposing Node to the
 
 test('DeepSeek settings, connection testing, language and preferences survive reload', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'joymind-settings-e2e-'));
+  let ipcErrors = '';
   const requests: Array<{ url: string | undefined; authorization: string | undefined; model: string | undefined }> = [];
   const server = createServer((request, response) => {
     if (request.method === 'GET') {
@@ -91,6 +92,7 @@ test('DeepSeek settings, connection testing, language and preferences survive re
   try {
     const window = await application.firstWindow();
     await expect(window.getByRole('heading', { name: 'Joymind', exact: true })).toBeVisible();
+    application.process().stderr?.on('data',(chunk:Buffer)=>{ipcErrors+=chunk.toString();});
     await window.locator('.top-language select').selectOption('en-US');
     await expect(window.getByText('New task', { exact: true })).toBeVisible();
     await expect.poll(() => application.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])).toEqual([...(process.platform === 'darwin' ? ['Joymind'] : []), 'File', 'Edit', 'View', 'Language', 'Help']);
@@ -146,5 +148,6 @@ test('DeepSeek settings, connection testing, language and preferences survive re
     await application.close();
     server.closeAllConnections();
     await new Promise<void>((resolveClose) => server.close(() => resolveClose()));
+    expect(ipcErrors).not.toContain('Error occurred in handler');
   }
 });

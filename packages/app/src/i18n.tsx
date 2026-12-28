@@ -115,7 +115,7 @@ const zh = {
   settingsSaved: '设置已保存',
   setupRequired: '使用此服务前，请配置 API 密钥',
   setupHint: '打开设置以保存密钥，或选择离线演示。',
-  securityNotice: '写入、删除和 Shell 操作需要显式审批',
+  securityNotice: '删除与 Shell 每次审批，Shell 无系统沙箱',
   operationFailed: '操作失败，请稍后重试。',
   statuses: {
     queued: '排队中', running: '运行中', waiting_for_approval: '等待审批', waiting_for_input: '等待输入',
@@ -245,7 +245,7 @@ const en: Messages = {
   settingsSaved: 'Settings saved',
   setupRequired: 'Configure an API key before using this provider',
   setupHint: 'Open Settings to save a key, or choose the offline demo.',
-  securityNotice: 'Writes, deletes, and shell commands require explicit approval',
+  securityNotice: 'Always review deletes and unsandboxed shell commands',
   operationFailed: 'The operation failed. Please try again.',
   statuses: {
     queued: 'Queued', running: 'Running', waiting_for_approval: 'Waiting for approval', waiting_for_input: 'Waiting for input',

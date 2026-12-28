@@ -136,6 +136,23 @@ describe('SqliteRunStore persistence', () => {
     expect(indexes).toHaveLength(1);
   });
 
+  it('pages 100k events by sequence with a stable reconnect cursor', async()=>{
+    const store=openStore();
+    const ws=await store.createWorkspace(directory);
+    const session=await store.createSession(ws.id,'Large');
+    const run=createRunFixture(session.id,ws.id);
+    await store.createRun(run);
+    const events=Array.from({length:1000},()=>({type:'delta',actor:'agent' as const,payload:{text:'hello'}}));
+    for(let i=0;i<100;i++)await store.commit(run.id,i,{},events);
+    const tail=store.tail(run.id);
+    expect(tail).toHaveLength(200);
+    expect(tail[0]?.seq).toBe(99801);
+    const earlier=store.tail(run.id,tail[0]?.seq);
+    expect(earlier.at(-1)?.seq).toBe(99800);
+    expect(await store.listEvents(run.id,99800,200)).toEqual(tail);
+    expect(await store.listEvents(run.id,100000,200)).toEqual([]);
+  },30000);
+
   it('creates the complete schema and enables WAL', async () => {
     openStore();
     const inspection = new Database(filename, { readonly: true });
