@@ -17,15 +17,15 @@ test('Electron runs a real approved workspace write without exposing Node to the
     [{ type: 'tool_call', call: { id: 'desktop-write', name: 'fs.write', arguments: { path: 'desktop.txt', content: 'Desktop E2E passed' } } }],
     [{ type: 'text_delta', text: '## 执行结果\n\n**桌面任务已完成**\n\n- 文件已写入\n\n`desktop.txt`\n\n<img src="x" onerror="window.__joymindXss=true"><script>window.__joymindXss=true</script>' }, { type: 'done', reason: 'stop' }],
   ]));
-  const env = { ...process.env, JOYMIND_SCRIPT: script, JOYMIND_USER_DATA: userData, JOYMIND_DB: join(directory, 'joymind.db') };
+  const env: Record<string,string> = { ...process.env, JOYMIND_SCRIPT: script, JOYMIND_USER_DATA: userData, JOYMIND_DB: join(directory, 'joymind.db') };
   delete env.NO_COLOR;
   delete env.FORCE_COLOR;
   const executablePath = process.env.JOYMIND_EXECUTABLE;
   const application = await electron.launch(executablePath
     ? { executablePath, args: [], env }
     : { args: [resolve('../../packages/desktop')], env });
-  application.process().stdout.on('data', (chunk: Buffer) => console.log(`[electron stdout] ${chunk.toString()}`));
-  application.process().stderr.on('data', (chunk: Buffer) => console.log(`[electron stderr] ${chunk.toString()}`));
+  application.process().stdout?.on('data', (chunk: Buffer) => console.log(`[electron stdout] ${chunk.toString()}`));
+  application.process().stderr?.on('data', (chunk: Buffer) => console.log(`[electron stderr] ${chunk.toString()}`));
   try {
     const window = await application.firstWindow();
     await expect(window.getByRole('heading', { name: 'Joymind', exact: true })).toBeVisible();
@@ -57,7 +57,7 @@ test('Electron runs a real approved workspace write without exposing Node to the
 
 test('DeepSeek settings, connection testing, language and preferences survive reload', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'joymind-settings-e2e-'));
-  const requests: Array<{ url?: string; authorization?: string; model?: string }> = [];
+  const requests: Array<{ url: string | undefined; authorization: string | undefined; model: string | undefined }> = [];
   const server = createServer((request, response) => {
     if (request.method === 'GET') {
       expect(request.url).toBe('/models');
@@ -77,7 +77,7 @@ test('DeepSeek settings, connection testing, language and preferences survive re
   });
   await new Promise<void>((resolveListen) => server.listen(0, '127.0.0.1', resolveListen));
   const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-  const env = {
+  const env: Record<string,string> = {
     ...process.env, JOYMIND_USER_DATA: join(directory, 'user-data'), JOYMIND_DB: join(directory, 'joymind.db'),
     DEEPSEEK_API_KEY: 'local-deepseek-e2e-key', DEEPSEEK_BASE_URL: baseUrl,
   };
@@ -87,13 +87,13 @@ test('DeepSeek settings, connection testing, language and preferences survive re
   const application = await electron.launch(executablePath
     ? { executablePath, args: [], env }
     : { args: [resolve('../../packages/desktop')], env });
-  application.process().stderr.on('data', (chunk: Buffer) => console.log(`[electron stderr] ${chunk.toString()}`));
+  application.process().stderr?.on('data', (chunk: Buffer) => console.log(`[electron stderr] ${chunk.toString()}`));
   try {
     const window = await application.firstWindow();
     await expect(window.getByRole('heading', { name: 'Joymind', exact: true })).toBeVisible();
     await window.locator('.top-language select').selectOption('en-US');
     await expect(window.getByText('New task', { exact: true })).toBeVisible();
-    await expect.poll(() => application.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])).toEqual(['File', 'Edit', 'View', 'Language', 'Help']);
+    await expect.poll(() => application.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])).toEqual([...(process.platform === 'darwin' ? ['Joymind'] : []), 'File', 'Edit', 'View', 'Language', 'Help']);
     await window.getByRole('button', { name: 'Settings', exact: true }).click();
     const settings = window.getByRole('dialog');
     await settings.getByRole('button', { name: 'DeepSeek', exact: true }).click();
@@ -141,7 +141,7 @@ test('DeepSeek settings, connection testing, language and preferences survive re
     await settingsDialog.getByLabel('Language', { exact: true }).selectOption('zh-CN');
     await expect(settingsDialog.getByLabel('语言', { exact: true })).toHaveValue('zh-CN');
     await expect.poll(async () => JSON.parse(await readFile(join(directory, 'user-data', 'preferences.json'), 'utf8')).locale).toBe('zh-CN');
-    await expect.poll(() => application.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])).toEqual(['文件', '编辑', '视图', '语言', '帮助']);
+    await expect.poll(() => application.evaluate(({ Menu }) => Menu.getApplicationMenu()?.items.map((item) => item.label) ?? [])).toEqual([...(process.platform === 'darwin' ? ['Joymind'] : []), '文件', '编辑', '视图', '语言', '帮助']);
   } finally {
     await application.close();
     server.closeAllConnections();

@@ -30,6 +30,7 @@ test('autonomous and agent-assessed auto modes execute workspace writes without 
     const window = await application.firstWindow();
     await expect(window.getByText('New task', { exact: true })).toBeVisible();
     await window.getByLabel('Permission mode', { exact: true }).selectOption('autonomous');
+    await window.locator('.autonomous-notice input').check();
     await window.getByLabel('Goal', { exact: true }).fill('Write autonomous.txt');
     await window.getByRole('button', { name: 'Start task' }).click();
     await expect(window.getByText('Completed', { exact: true }).first()).toBeVisible();
@@ -38,7 +39,7 @@ test('autonomous and agent-assessed auto modes execute workspace writes without 
     await expect(window.locator('.permission-autonomous')).toHaveText('Autonomous');
 
     await application.evaluate(({ Menu }) => {
-      const item = Menu.getApplicationMenu()?.items[0]?.submenu?.items.find((candidate) => candidate.label === 'New Task');
+      const item = Menu.getApplicationMenu()?.items.find(entry => entry.label === 'File')?.submenu?.items.find((candidate) => candidate.label === 'New Task');
       if (!item) throw new Error('New Task menu item is missing');
       (item.click as unknown as () => void)();
     });

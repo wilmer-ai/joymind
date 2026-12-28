@@ -1,3 +1,4 @@
+import { wireTools } from './tool-names.js';
 import type {
   ModelCapabilities,
   ModelEvent,
@@ -21,6 +22,7 @@ import type { ResilienceOptions } from './shared.js';
 import { parseSse } from './sse.js';
 
 export const openAICompatibleProviderConfigSchema = z.object({
+  disableThinking: z.boolean().optional(),
   baseUrl: z.url().optional(),
   apiKey: z.string().min(1).optional(),
   defaultHeaders: z.record(z.string(), z.string()).optional(),
@@ -56,6 +58,7 @@ function convertMessage(message: ModelMessage): Record<string, unknown> {
 }
 
 export class OpenAICompatibleProvider implements ModelProvider {
+  private readonly disableThinking: boolean;
   private readonly baseUrl: string;
   private readonly apiKey?: string;
   private readonly defaultHeaders: Record<string, string>;
@@ -64,6 +67,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
 
   constructor(config: OpenAICompatibleProviderConfig = {}) {
     const parsed = openAICompatibleProviderConfigSchema.parse(config);
+    this.disableThinking = parsed.disableThinking ?? false;
     this.baseUrl = (parsed.baseUrl ?? 'https://api.openai.com/v1').replace(/\/+$/, '');
     if (parsed.apiKey) this.apiKey = parsed.apiKey;
     this.defaultHeaders = { ...parsed.defaultHeaders };
@@ -75,11 +79,16 @@ export class OpenAICompatibleProvider implements ModelProvider {
     this.secrets = [...Object.values(this.defaultHeaders), ...(this.apiKey ? [this.apiKey] : [])];
   }
 
-  async capabilities(_model: string): Promise<ModelCapabilities> {
-    return { streaming: true, toolCalling: true, structuredOutput: true, vision: false };
+  async capabilities(model: string): Promise<ModelCapabilities> {
+    const unsupported = /^gpt-(?:6\.1-sol|6-astra)(?:-|$)/i.test(model);
+    return { streaming: true, toolCalling: !unsupported, structuredOutput: false, vision: false,
+      protocol: 'chat/completions', endpoint: this.baseUrl, maxContextTokens: 16384, maxOutputTokens: 4096,
+      verification: unsupported ? 'unsupported' : 'unknown',
+      ...(unsupported ? { limitation: 'Responses API required. Select a Chat Completions model.' } : {}) };
   }
 
   async *stream(request: ModelRequest): AsyncIterable<ModelEvent> {
+    const wire = wireTools(request);
     const control = createRequestControl(request.signal, this.resilience.timeoutMs);
     try {
       const headers: Record<string, string> = {
@@ -96,8 +105,9 @@ export class OpenAICompatibleProvider implements ModelProvider {
           headers,
           body: JSON.stringify({
             model: request.model,
-            messages: request.messages.map(convertMessage),
-            tools: request.tools.map((tool) => ({
+            ...(this.disableThinking ? { thinking: { type: 'disabled' } } : {}),
+            messages: wire.messages.map(convertMessage),
+            tools: wire.tools.map((tool) => ({
               type: 'function',
               function: {
                 name: tool.name,
@@ -207,7 +217,7 @@ export class OpenAICompatibleProvider implements ModelProvider {
         }
         yield {
           type: 'tool_call',
-          call: { id: call.id, name: call.name, arguments: parseToolArguments(call.arguments, 'OpenAI-compatible provider', this.secrets) },
+          call: { id: call.id, name: wire.decode(call.name), arguments: parseToolArguments(call.arguments, 'OpenAI-compatible provider', this.secrets) },
         };
       }
       yield { type: 'done', reason: finishReason ?? 'stop' };

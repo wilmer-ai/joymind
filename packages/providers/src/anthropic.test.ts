@@ -18,7 +18,7 @@ describe('AnthropicProvider', () => {
       const payload = JSON.parse(body) as Record<string, unknown>;
       expect(payload).toMatchObject({ model: 'test-model', stream: true, max_tokens: 128 });
       expect(payload.tools).toEqual([{
-        name: 'fs.read',
+        name: 'fs__read',
         description: 'Read a file',
         input_schema: { type: 'object', properties: { path: { type: 'string' } } },
       }]);
@@ -38,7 +38,7 @@ describe('AnthropicProvider', () => {
         anthropicEvent('content_block_stop', { type: 'content_block_stop', index: 0 }),
         anthropicEvent('content_block_start', {
           type: 'content_block_start', index: 1,
-          content_block: { type: 'tool_use', id: 'toolu-1', name: 'fs.read', input: {} },
+          content_block: { type: 'tool_use', id: 'toolu-1', name: 'fs__read', input: {} },
         }),
         anthropicEvent('content_block_delta', {
           type: 'content_block_delta', index: 1, delta: { type: 'input_json_delta', partial_json: '{"path":"' },

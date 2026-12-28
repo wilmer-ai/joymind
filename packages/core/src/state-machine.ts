@@ -4,9 +4,9 @@ import type { RunStatus } from './types.js';
 const transitions: Record<RunStatus, readonly RunStatus[]> = {
   queued: ['running', 'cancelled', 'interrupted'],
   running: ['waiting_for_approval', 'waiting_for_input', 'paused', 'completed', 'failed', 'cancelled', 'interrupted'],
-  waiting_for_approval: ['running', 'paused', 'cancelled', 'interrupted'],
-  waiting_for_input: ['running', 'paused', 'cancelled', 'interrupted'],
-  paused: ['running', 'cancelled', 'interrupted'],
+  waiting_for_approval: ['running', 'paused', 'cancelled', 'failed', 'interrupted'],
+  waiting_for_input: ['running', 'paused', 'cancelled', 'failed', 'interrupted'],
+  paused: ['running', 'cancelled', 'failed', 'interrupted'],
   completed: [], failed: [], cancelled: [], interrupted: ['running', 'cancelled'],
 };
 

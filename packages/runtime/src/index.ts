@@ -55,7 +55,7 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
   if (options.recover === true) await runtime.recoverInterrupted();
   return {
     runtime, store, providers,
-    close: async () => store.close(),
+    close: async () => { runtime.dispose(); await store.close(); },
   };
 }
 

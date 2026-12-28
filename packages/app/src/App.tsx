@@ -36,7 +36,8 @@ function ApprovalCard({ approval, disabled, onCommand }: {
   disabled: boolean;
   onCommand: (command: RunCommand) => void;
 }) {
-  const { t } = useI18n();
+  const { t,locale } = useI18n();
+  const [sameFile,setSameFile] = useState(false);
   const [rejecting, setRejecting] = useState(false);
   const [reason, setReason] = useState('');
   const args = typeof approval.arguments === 'object' && approval.arguments !== null ? approval.arguments as Record<string, unknown> : {};
@@ -46,6 +47,8 @@ function ApprovalCard({ approval, disabled, onCommand }: {
   return <article className="approval-card" aria-label={`${t.approvals}: ${approval.name}`}>
     <div className="approval-heading"><div><span className="eyebrow">{t.approvals}</span><h3>{approval.name}</h3></div><span className={`risk risk-${approval.risk}`}>{t.risks[approval.risk] ?? approval.risk}</span></div>
     <p className="muted">{t.approvalHint}</p>
+    <p className="small">{approval.details}</p>
+    {approval.name === 'fs.write' && <label><input type="checkbox" checked={sameFile} onChange={e=>setSameFile(e.target.checked)} />{locale === 'en-US' ? 'Allow this file for 5 minutes in this run' : '本任务内 5 分钟允许写入同一文件'}</label>}
     {shellCommand !== undefined && <div className="code-block"><span className="code-label">{t.command}</span><pre>{shellCommand}</pre></div>}
     {approval.diff !== undefined
       ? <div className="code-block diff"><span className="code-label">{t.diff}</span><pre>{approval.diff}</pre></div>
@@ -53,7 +56,7 @@ function ApprovalCard({ approval, disabled, onCommand }: {
     <details className="arguments" open={proposedContent === undefined && shellCommand === undefined}><summary>{t.arguments}</summary><pre>{formatJson(approval.arguments)}</pre></details>
     {rejecting && <label className="reject-reason">{t.rejectReason}<textarea value={reason} onChange={(event) => setReason(event.target.value)} rows={2} autoFocus /></label>}
     <div className="approval-actions">{!rejecting
-      ? <><button type="button" className="button secondary" disabled={disabled} onClick={() => setRejecting(true)}>{t.reject}</button><button type="button" className="button danger" disabled={disabled} onClick={() => onCommand({ commandId: newCommandId(), type: 'approve', approvalId: approval.id })}>{t.approve}</button></>
+      ? <><button type="button" className="button secondary" disabled={disabled} onClick={() => setRejecting(true)}>{t.reject}</button><button type="button" className="button danger" disabled={disabled} onClick={() => onCommand({ commandId: newCommandId(), type: 'approve', approvalId: approval.id, sameFile })}>{t.approve}</button></>
       : <><button type="button" className="button ghost" disabled={disabled} onClick={() => setRejecting(false)}>{t.back}</button><button type="button" className="button secondary" disabled={disabled} onClick={() => onCommand({ commandId: newCommandId(), type: 'reject', approvalId: approval.id, ...(reason.trim() ? { reason: reason.trim() } : {}) })}>{t.rejecting}</button></>}</div>
   </article>;
 }
@@ -96,7 +99,7 @@ function RunDetails({ run, busy, preferences, onCommand, onConfigure, onDemo, on
   const { locale, t } = useI18n();
   const snapshot = run?.snapshot;
   const view = useMemo(() => deriveRunView(run?.events ?? []), [run?.events]);
-  const pendingApprovals = view.approvals.filter((approval) => approval.decision === 'pending');
+  const pendingApprovals = snapshot?.status !== 'waiting_for_approval' ? [] : view.approvals.filter((approval) => approval.decision === 'pending');
   if (!snapshot) return <><Welcome onConfigure={onConfigure} onDemo={onDemo} onExample={onExample} />{run?.error && <p className="error-text">{run.error}</p>}</>;
 
   return <section className="run-details" aria-live="polite">
@@ -109,8 +112,9 @@ function RunDetails({ run, busy, preferences, onCommand, onConfigure, onDemo, on
     </header>
     {snapshot.status === 'interrupted' && <div className="notice">{t.interruptedHint}</div>}
     {(snapshot.error || run?.error) && <div className="error-banner" role="alert"><strong>{snapshot.error?.code ?? 'error'}</strong><span>{snapshot.error?.message ?? run?.error}</span></div>}
+    {!terminalStatuses.includes(snapshot.status) && run?.events.some(e=>e.type==='approval.approved' && (e.payload as {sameFile?:boolean}).sameFile) && <button className="button secondary" type="button" onClick={()=>onCommand({type:'revoke',commandId:newCommandId()})}>{locale==='zh-CN'?'撤销文件授权':'Revoke file grants'}</button>}
     {pendingApprovals.length > 0 && <div className="approval-stack">{pendingApprovals.map((approval) => <ApprovalCard key={approval.id} approval={approval} disabled={busy} onCommand={onCommand} />)}</div>}
-    <div className={`execution-grid ${preferences.showToolTimeline ? '' : 'without-tools'}`}><section className="conversation panel"><div className="section-heading"><h3>{t.conversation}</h3><span className="muted small">{snapshot.usage.steps} {t.steps} · {snapshot.usage.inputTokens + snapshot.usage.outputTokens} {t.tokens}</span></div>
+    <div className={`execution-grid ${preferences.showToolTimeline ? '' : 'without-tools'}`}><section className="conversation panel"><div className="section-heading"><h3>{t.conversation}</h3><span className="muted small">{snapshot.usage.steps} {t.steps} · {snapshot.usage.usageUnknown ? (locale==='zh-CN'?'未知':'Unknown') : snapshot.usage.inputTokens + snapshot.usage.outputTokens} {t.tokens} · {snapshot.usage.estimatedCostUsd ?? (locale==='zh-CN'?'未计价':'Unpriced')}</span></div>
       <div className="messages">{view.messages.map((message) => <article key={message.id} className={`message message-${message.role}`}><div className="message-role">{message.role === 'user' ? t.user : t.assistant}</div><div className="message-body">{message.role === 'assistant' && message.content ? <MarkdownContent source={message.content} onOpenLink={onOpenLink} /> : message.content || (!message.completed ? <span className="typing">{t.generating}<span>…</span></span> : null)}</div></article>)}</div>
     </section>{preferences.showToolTimeline && <aside className="tools-panel panel"><div className="section-heading"><h3>{t.tools}</h3><span className="count">{view.tools.length}</span></div>{view.tools.length === 0 ? <p className="muted empty-tools">{t.noTools}</p> : <ol className="tool-timeline">{view.tools.map((tool) => <ToolTimelineItem key={tool.id} tool={tool} detailed={preferences.runDetail === 'detailed'} />)}</ol>}</aside>}</div>
   </section>;
@@ -120,6 +124,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const { locale, t, setLocale } = useI18n();
   const [state, dispatch] = useReducer(appReducer, initialAppState);
   const [catalog, setCatalog] = useState<ProviderDefinition[]>([scriptedDefinition]);
+  const [delegated,setDelegated]=useState(false);
   const [preferences, setPreferences] = useState<Preferences>({ locale, workspacePath: '', provider: 'scripted', models: {}, baseUrls: {}, modelListBaseUrls: {}, permissionMode: 'ask', runDetail: 'detailed', showToolTimeline: true });
   const [form, setForm] = useState<StartRunInput>({ workspacePath: '', goal: '', provider: 'scripted', model: scriptedDefinition.defaultModel, permissionMode: 'ask' });
   const [starting, setStarting] = useState(false);
@@ -136,6 +141,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const selectedRun = state.selectedRunId ? state.runs[state.selectedRunId] : undefined;
   const definition = catalog.find((provider) => provider.id === form.provider) ?? scriptedDefinition;
   const credentialStatus = form.provider === 'scripted' ? undefined : settings?.providers.find((provider) => provider.provider === form.provider);
+  const responsesOnly = definition.protocol === 'openai-compatible' && /^gpt-(?:6\.1-sol|6-astra)(?:-|$)/i.test(form.model.trim());
   const needsConfiguration = form.provider !== 'scripted' && ((!credentialStatus?.configured && form.provider !== 'openai-compatible') || (form.provider === 'openai-compatible' && !preferences.baseUrls['openai-compatible']));
 
   const refreshHistory = useCallback(async (offset = 0, append = false) => {
@@ -229,12 +235,14 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
 
   async function startRun(event?: FormEvent) {
     event?.preventDefault();
-    if (!form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()) return;
+    if (responsesOnly || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()) return;
     if (needsConfiguration) {
       setGlobalError(t.setupHint);
       setSettingsOpen(true);
       return;
     }
+    if (form.permissionMode === 'autonomous' && !delegated) return;
+    setDelegated(false);
     setStarting(true);
     setGlobalError('');
     try {
@@ -292,10 +300,11 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
           <div className="model-fields"><label><span>{t.provider}</span><select aria-label={t.provider} value={form.provider} onChange={(event) => chooseProvider(event.target.value as ProviderId)}>{catalog.map((provider) => <option key={provider.id} value={provider.id}>{provider.name}</option>)}</select></label><label><span>{t.model}</span><input aria-label={t.model} required list="composer-models" value={form.model} onChange={(event) => setForm((previous) => ({ ...previous, model: event.target.value }))} /><datalist id="composer-models">{definition.models.map((model) => <option key={model} value={model} />)}</datalist></label></div>
           <div className="permission-select-row"><label><span>{t.permissionMode}</span><select aria-label={t.permissionMode} value={form.permissionMode} onChange={(event) => setForm((previous) => ({ ...previous, permissionMode: event.target.value as Preferences['permissionMode'] }))}>{(['ask', 'auto', 'autonomous'] as const).map((mode) => <option key={mode} value={mode}>{t.permissionModes[mode]}</option>)}</select></label><span className="muted small">{t.permissionHints[form.permissionMode]}</span></div>
         </div>
-        {form.permissionMode === 'autonomous' && <div className="notice autonomous-notice">{t.autonomousWarning}</div>}
+        {form.permissionMode === 'autonomous' && <label className="notice autonomous-notice"><input type="checkbox" checked={delegated} onChange={e=>setDelegated(e.target.checked)}/>{t.autonomousWarning}</label>}
         {needsConfiguration && <div className="configuration-hint"><span>{t.setupRequired}</span><button type="button" onClick={() => setSettingsOpen(true)}>{t.configureModels}</button></div>}
         <label className="goal-field"><span>{t.goal}</span><textarea ref={goalInputRef} aria-label={t.goal} required rows={3} value={form.goal} placeholder={t.goalPlaceholder} onKeyDown={goalKeyDown} onChange={(event) => setForm((previous) => ({ ...previous, goal: event.target.value }))} /></label>
-        <div className="composer-actions"><span className="muted small">{t.securityNotice}</span><button className="button primary start-button" type="submit" disabled={starting || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()}>{starting ? t.starting : t.start}</button></div>
+        {responsesOnly && <p className="error-text">{locale==='zh-CN'?'该模型需要 Responses API，请改选支持 Chat Completions 的模型。':'Responses API required. Choose a Chat Completions model.'}</p>}
+        <div className="composer-actions"><span className="muted small">{t.securityNotice}</span><button className="button primary start-button" type="submit" disabled={responsesOnly || starting || (form.permissionMode==='autonomous' && !delegated) || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()}>{starting ? t.starting : t.start}</button></div>
       </form>
       {globalError && <div className="global-error" role="alert"><span>{globalError}</span><button type="button" aria-label={t.closeError} onClick={() => setGlobalError('')}>×</button></div>}
       <RunDetails run={selectedRun} busy={commandBusy} preferences={preferences} onOpenLink={(url) => { void bridge.openExternal(url).catch((cause: unknown) => setGlobalError(errorMessage(cause, t.operationFailed))); }} onCommand={(command) => void sendCommand(command)} onConfigure={() => setSettingsOpen(true)} onDemo={() => chooseProvider('scripted')} onExample={(goal) => setForm((previous) => ({ ...previous, goal }))} />

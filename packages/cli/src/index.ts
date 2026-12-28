@@ -1,11 +1,12 @@
 #!/usr/bin/env node
+import { realpath } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { stderr, stdin, stdout } from 'node:process';
 import { resolve } from 'node:path';
 import { Command, Option } from 'commander';
 import { defaultAgent, type PermissionMode, type RunCommand, type RunEvent } from '@joymind/core';
-import { getProviderDefinition, providerCatalog } from '@joymind/providers';
+import { getProviderDefinition, probeTools, providerCatalog } from '@joymind/providers';
 import { createJoymindRuntime } from '@joymind/runtime';
 import { cliMessages, localeFromArguments, localizedStatus } from './i18n.js';
 
@@ -31,10 +32,13 @@ program.command('run').description(messages.runDescription).argument('<goal>')
   .option('--workspace <path>', messages.workspaceOption, '.')
   .option('--provider <id>', messages.providerOption, 'scripted')
   .option('--model <name>', messages.modelOption)
-  .option('--approve', messages.approveOption)
+  .option('--approve', 'Deprecated. Use --allow-write <path>')
+  .option('--allow-write <path>', 'Allow creation of this one workspace file once')
   .addOption(new Option('--permission <mode>', messages.permissionOption).choices(['ask', 'auto', 'autonomous']).default('ask'))
-  .action(async (goal: string, options: { workspace: string; provider: string; model?: string; approve?: boolean; permission: PermissionMode }) => {
+  .action(async (goal: string, options: { workspace: string; provider: string; model?: string; approve?: boolean; allowWrite?: string; permission: PermissionMode }) => {
   const global = program.opts<GlobalOptions>();
+  if (options.approve) { stderr.write('--approve removed. Use --allow-write <path> for one new file.\n'); process.exitCode=3; return; }
+  let grant = options.allowWrite ? resolve(await realpath(options.workspace), options.allowWrite) : undefined;
   const exitCode = await withRuntime(async ({ runtime }) => {
     const agent = structuredClone(defaultAgent);
     agent.spec.permissions.mode = options.permission;
@@ -50,14 +54,18 @@ program.command('run').description(messages.runDescription).argument('<goal>')
         if (global.json) print(event, true);
         else renderEvent(event);
         if (event.type === 'tool.approval_required') {
-          const payload = event.payload as { approvalId: string; name: string; arguments: unknown };
+          const payload = event.payload as { approvalId: string; name: string; arguments: unknown; preview?: {resolved:string;exists:boolean}; risk:string; diff?:string };
           let command: RunCommand;
-          if (options.approve) command = { commandId: randomUUID(), type: 'approve', approvalId: payload.approvalId };
+          if (grant && payload.name === 'fs.write' && payload.preview?.exists === false && payload.preview.resolved === grant) {
+            grant = undefined;
+            command = { commandId: randomUUID(), type: 'approve', approvalId: payload.approvalId };
+          }
           else if (!stdin.isTTY) {
             await runtime.command(run.id, { commandId: randomUUID(), type: 'cancel', reason: 'Approval required in non-interactive mode' });
-            print(messages.approvalRequired, false);
+            stderr.write(messages.approvalRequired+'\n');
             return 5;
           } else {
+            stderr.write([payload.name,payload.risk,payload.preview?.resolved,payload.diff,''].join('\n'));
             const rl = createInterface({ input: stdin, output: stderr });
             const answer = await rl.question(messages.approvalPrompt(payload.name, JSON.stringify(payload.arguments)));
             rl.close();
@@ -97,8 +105,17 @@ runs.command('cancel').argument('<runId>').action(async (runId: string) => withR
 
 const providers = program.command('providers').description(messages.providersDescription);
 providers.command('list').action(async () => withRuntime(async ({ providers: registered }) => {
-  print(providerCatalog.map((provider) => ({ ...provider, configured: Boolean(registered[provider.id]) })), program.opts<GlobalOptions>().json);
+  print(providerCatalog.map((provider) => ({ ...provider, configured: Boolean(provider.apiKeyEnv && process.env[provider.apiKeyEnv]), availableAdapter: Boolean(registered[provider.id]), tools: 'unverified' })), program.opts<GlobalOptions>().json);
 }));
+
+providers.command('probe').argument('<provider>').argument('[model]').action(async (id: string, model?: string) => {
+  const def = getProviderDefinition(id);
+  const baseUrl = def.baseUrlEnv && process.env[def.baseUrlEnv];
+  const apiKey = def.apiKeyEnv && process.env[def.apiKeyEnv];
+  const result = await probeTools({ provider: def.id, ...(baseUrl ? { baseUrl } : {}), ...(apiKey ? { apiKey } : {}) }, model ?? def.defaultModel);
+  print(result, program.opts<GlobalOptions>().json);
+  if (!result.toolCalling) process.exitCode = 1;
+});
 
 const tools = program.command('tools').description(messages.toolsDescription);
 tools.command('list').action(async () => withRuntime(async ({ runtime }) => {

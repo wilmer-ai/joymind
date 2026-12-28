@@ -6,10 +6,15 @@ export interface RunStore {
   createSession(workspaceId: string, title: string): Promise<Session>;
   getSession(id: string): Promise<Session>;
   listSessions(workspaceId?: string): Promise<Session[]>;
-  createRun(run: RunSnapshot): Promise<void>;
+  claim?(runId:string,version:number):boolean;
+  release?(runId:string):void;
+  forward?(runId:string,command:RunCommand):Promise<void>;
+  incoming?(runId:string):RunCommand | undefined;
+  decline?(runId:string,command:RunCommand,error:string):void;
+  createRun(run: RunSnapshot, owned?:boolean): Promise<void>;
   getRun(id: string): Promise<RunSnapshot>;
   listRuns(limit?: number): Promise<RunSnapshot[]>;
-  commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, events: NewRunEvent[]): Promise<RunEvent[]>;
+  commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, events: NewRunEvent[], command?: RunCommand, decision?: Approval): Promise<RunEvent[]>;
   listEvents(runId: string, afterSeq?: number, limit?: number): Promise<RunEvent[]>;
   upsertToolCall(call: ToolCallRecord): Promise<void>;
   getToolCall(id: string): Promise<ToolCallRecord>;

@@ -6,7 +6,7 @@ import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { agentDefinitionSchema, defaultAgent, normalizeError } from '@joymind/core';
 import type { RunCommand, RunEvent } from '@joymind/core';
 import {
-  createModelProvider, getProviderDefinition, listProviderModels, providerCatalog, remoteProviderIds, testModelConnection,
+  createModelProvider, probeTools, getProviderDefinition, listProviderModels, providerCatalog, remoteProviderIds, testModelConnection,
 } from '@joymind/providers';
 import type { RemoteProviderId } from '@joymind/providers';
 import { z } from 'zod';
@@ -162,9 +162,26 @@ async function registerAllProviders(): Promise<void> {
   for (const provider of remoteProviderIds()) await registerProvider(provider);
 }
 
+async function confirmDestination(id: SecretProvider, url?: string, list?: string) {
+  const saved = await preferences.get();
+  const def = getProviderDefinition(id);
+  const current = saved.baseUrls[id] ?? (def.baseUrlEnv ? process.env[def.baseUrlEnv] : undefined) ?? def.defaultBaseUrl;
+  for (const [target, original] of [[url,current],[list,saved.modelListBaseUrls[id]]]) {
+    if (!target || target === original) continue;
+    const parsed = new URL(target);
+    if (!['https:', 'http:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) throw new Error('Invalid provider URL');
+    const zh = activeLocale === 'zh-CN';
+    const result = await dialog.showMessageBox({ type:'warning', buttons:zh ? ['取消','允许'] : ['Cancel','Allow'], cancelId:0, defaultId:0,
+      message: zh ? '新地址将收到凭据或任务数据。确认信任该地址？' : 'Trust this new destination for credentials or task data?',
+      detail: `${id}  ${original ?? '—'} → ${parsed.href}` });
+    if (result.response !== 1) throw new Error(zh ? '地址变更已取消' : 'Destination change cancelled');
+  }
+}
+
 async function resolveProviderConnection(input: z.infer<typeof modelListSchema>) {
   const definition = getProviderDefinition(input.provider);
   const saved = await preferences.get();
+  await confirmDestination(input.provider, input.baseUrl, input.modelListBaseUrl);
   const apiKey = input.apiKey ?? await secrets.get(input.provider)
     ?? (definition.apiKeyEnv ? process.env[definition.apiKeyEnv] : undefined);
   const baseUrl = (input.baseUrl || saved.baseUrls[input.provider])
@@ -211,6 +228,7 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
   handle(channels.secretSettings, z.undefined(), async () => secretStore.settings());
   handle(channels.preferencesGet, z.undefined(), async () => preferences.get());
   handle(channels.preferencesSave, preferencesInputSchema, async (_event, input) => {
+    for (const id of remoteProviderIds()) await confirmDestination(id, input.baseUrls[id], input.modelListBaseUrls[id]);
     const saved = await preferences.save(input);
     installLocalizedMenu(saved.locale);
     if (context) await registerAllProviders();
@@ -226,6 +244,7 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     await shell.openExternal(input.url);
     return { opened: true };
   });
+  handle(channels.probeTools, connectionTestSchema, async (_event, input) => probeTools(await resolveProviderConnection(input), input.model));
   handle(channels.connectionTest, connectionTestSchema, async (_event, input) => {
     await testModelConnection(await resolveProviderConnection(input), input.model);
     return { connected: true };

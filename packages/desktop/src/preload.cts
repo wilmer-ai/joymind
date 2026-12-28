@@ -101,6 +101,7 @@ contextBridge.exposeInMainWorld('joymind', {
   getCatalog: (): Promise<ProviderDefinition[]> => ipcRenderer.invoke('joymind:providers:catalog') as Promise<ProviderDefinition[]>,
   selectWorkspace: (): Promise<{ path: string | null }> => ipcRenderer.invoke('joymind:workspace:select') as Promise<{ path: string | null }>,
   openExternal: (url: string): Promise<{ opened: boolean }> => ipcRenderer.invoke('joymind:external:open', { url }) as Promise<{ opened: boolean }>,
+  probeTools: (input: unknown) => ipcRenderer.invoke('joymind:providers:probe', input) as Promise<unknown>,
   testConnection: (input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<{ connected: boolean }> => ipcRenderer.invoke('joymind:providers:test', input) as Promise<{ connected: boolean }>,
   listModels: (input: { provider: SecretProviderId; baseUrl?: string; modelListBaseUrl?: string; apiKey?: string }): Promise<{ models: string[] }> => ipcRenderer.invoke('joymind:providers:models', input) as Promise<{ models: string[] }>,
   onMenuAction: (listener: (action: MenuAction) => void): (() => void) => {

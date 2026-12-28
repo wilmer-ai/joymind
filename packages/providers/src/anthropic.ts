@@ -1,3 +1,4 @@
+import { wireTools } from './tool-names.js';
 import type {
   ModelCapabilities,
   ModelEvent,
@@ -94,10 +95,11 @@ export class AnthropicProvider implements ModelProvider {
   }
 
   async capabilities(_model: string): Promise<ModelCapabilities> {
-    return { streaming: true, toolCalling: true, structuredOutput: true, vision: false };
+    return { streaming: true, toolCalling: true, structuredOutput: false, vision: false, protocol: 'messages', endpoint: this.baseUrl, verification: 'unknown', maxContextTokens: 16384, maxOutputTokens: 4096 };
   }
 
   async *stream(request: ModelRequest): AsyncIterable<ModelEvent> {
+    const wire = wireTools(request);
     const control = createRequestControl(request.signal, this.resilience.timeoutMs);
     try {
       const headers: Record<string, string> = {
@@ -107,7 +109,7 @@ export class AnthropicProvider implements ModelProvider {
         'anthropic-version': this.anthropicVersion,
       };
       if (this.apiKey) headers['x-api-key'] = this.apiKey;
-      const converted = convertMessages(request.messages);
+      const converted = convertMessages(wire.messages);
 
       const response = await fetchWithRetries(
         `${this.baseUrl}/v1/messages`,
@@ -118,7 +120,7 @@ export class AnthropicProvider implements ModelProvider {
             model: request.model,
             ...converted,
             max_tokens: request.maxOutputTokens ?? 4096,
-            tools: request.tools.map((tool) => ({
+            tools: wire.tools.map((tool) => ({
               name: tool.name,
               description: tool.description,
               input_schema: tool.inputSchema,
@@ -210,7 +212,7 @@ export class AnthropicProvider implements ModelProvider {
           type: 'tool_call',
           call: {
             id: call.id,
-            name: call.name,
+            name: wire.decode(call.name),
             arguments: parseToolArguments(call.arguments, 'Anthropic', this.secrets),
           },
         };

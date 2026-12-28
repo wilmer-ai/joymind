@@ -24,3 +24,11 @@ export function extractPermissionAssessment(call: ModelToolCall): {
     ...(assessment.success ? { assessment: assessment.data } : {}),
   };
 }
+
+export function assessmentSchema(schema: Record<string, unknown>) {
+  const { properties } = schema;
+  return { ...schema, properties: {
+    ...(typeof properties === 'object' ? properties : {}),
+    [permissionAssessmentKey]: z.toJSONSchema(permissionAssessmentSchema, {target: 'draft-07'}),
+  } };
+}

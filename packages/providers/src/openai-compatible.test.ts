@@ -34,7 +34,7 @@ describe('OpenAICompatibleProvider', () => {
       expect(payload.tools).toEqual([{
         type: 'function',
         function: {
-          name: 'fs.read',
+          name: 'fs__read',
           description: 'Read a file',
           parameters: { type: 'object', properties: { path: { type: 'string' } } },
         },
@@ -43,7 +43,7 @@ describe('OpenAICompatibleProvider', () => {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       const wire = [
         openAiChunk({ content: '你好' }),
-        openAiChunk({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'fs.', arguments: '{"path":"' } }] }),
+        openAiChunk({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'fs__', arguments: '{"path":"' } }] }),
         openAiChunk({ tool_calls: [{ index: 0, function: { name: 'read', arguments: 'src","flag":' } }] }),
         openAiChunk({ tool_calls: [{ index: 0, function: { arguments: 'true}' } }] }),
         openAiChunk({}, 'tool_calls'),
@@ -127,7 +127,7 @@ describe('OpenAICompatibleProvider', () => {
     await withServer((_request, response) => {
       response.writeHead(200, { 'content-type': 'text/event-stream' });
       response.end([
-        openAiChunk({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'fs.read', arguments: '{"path":' } }] }),
+        openAiChunk({ tool_calls: [{ index: 0, id: 'call-1', function: { name: 'fs__read', arguments: '{"path":' } }] }),
         openAiChunk({}, 'tool_calls'),
         'data: [DONE]\n\n',
       ].join(''));

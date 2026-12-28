@@ -94,6 +94,7 @@ interface ApprovalRow {
   tool_call_id: string;
   decision: Approval['decision'];
   scope: string;
+  expires_at: string | null;
   created_at: string;
   decided_at: string | null;
   reason: string | null;
@@ -223,6 +224,12 @@ const migrations: Migration[] = [
     version: 3,
     sql: "ALTER TABLE runs ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'ask';",
   },
+  {
+    version: 4,
+    sql: `CREATE TABLE owners (run_id TEXT PRIMARY KEY REFERENCES runs(id) ON DELETE CASCADE, pid INTEGER NOT NULL, token TEXT NOT NULL);
+      CREATE TABLE inbox (run_id TEXT REFERENCES runs(id) ON DELETE CASCADE, id TEXT, body TEXT NOT NULL,
+        token TEXT NOT NULL, expires INTEGER NOT NULL, error TEXT, PRIMARY KEY(run_id,id));`,
+  },
 ];
 
 function encodeJson(value: unknown): string {
@@ -311,6 +318,7 @@ function toApproval(row: ApprovalRow): Approval {
     toolCallId: row.tool_call_id,
     decision: row.decision,
     scope: row.scope,
+    ...(row.expires_at ? {expiresAt:row.expires_at} : {}),
     createdAt: row.created_at,
     ...(row.decided_at === null ? {} : { decidedAt: row.decided_at }),
     ...(row.reason === null ? {} : { reason: row.reason }),
@@ -383,7 +391,50 @@ export class SqliteRunStore implements RunStore {
     return rows.map(toSession);
   }
 
-  async createRun(run: RunSnapshot): Promise<void> {
+  private readonly token = randomUUID();
+
+  claim(id:string, version:number):boolean {
+    return this.db.transaction(() => {
+      if (this.requireRun(id).version !== version) return false;
+      const row = this.db.prepare('SELECT pid FROM owners WHERE run_id=?').get(id) as {pid:number}|undefined;
+      if (row) {
+        try { process.kill(row.pid,0); return false; }
+        catch(error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') return false; }
+      }
+      this.db.prepare('INSERT OR REPLACE INTO owners VALUES(?,?,?)').run(id,process.pid,this.token);
+      this.db.prepare('DELETE FROM inbox WHERE run_id=?').run(id);
+      return true;
+    }).immediate();
+  }
+
+  release(id:string) {
+    this.db.prepare('DELETE FROM owners WHERE run_id=? AND token=?').run(id,this.token);
+  }
+
+  async forward(id:string, command:RunCommand) {
+    const expires = Date.now()+5000;
+    this.db.prepare('INSERT OR IGNORE INTO inbox(run_id,id,body,token,expires) SELECT run_id,?,?,token,? FROM owners WHERE run_id=?')
+      .run(command.commandId,encodeJson(command),expires,id);
+    while (!(await this.hasCommand(id,command.commandId))) {
+      const row = this.db.prepare('SELECT error FROM inbox JOIN owners USING(run_id,token) WHERE run_id=? AND id=?').get(id,command.commandId) as {error:string|null}|undefined;
+      if (!row || row.error || Date.now() >= expires) {
+        if (await this.hasCommand(id,command.commandId)) return;
+        conflict(row?.error ?? 'Executor unavailable. Check run status before retrying.',{runId:id});
+      }
+      await new Promise(resolve=>setTimeout(resolve,20));
+    }
+  }
+
+  incoming(id:string) {
+    const row = this.db.prepare('SELECT body FROM inbox WHERE run_id=? AND token=? AND error IS NULL AND expires>? ORDER BY rowid LIMIT 1').get(id,this.token,Date.now()) as {body:string}|undefined;
+    return row ? decodeJson<RunCommand>(row.body) : undefined;
+  }
+
+  decline(id:string, command:RunCommand, error:string) {
+    this.db.prepare('UPDATE inbox SET error=? WHERE run_id=? AND id=? AND token=?').run(error,id,command.commandId,this.token);
+  }
+
+  async createRun(run: RunSnapshot, owned=false): Promise<void> {
     const session = this.requireSession(run.sessionId);
     this.requireWorkspace(run.workspaceId);
     if (session.workspace_id !== run.workspaceId) {
@@ -391,7 +442,7 @@ export class SqliteRunStore implements RunStore {
     }
     if (run.parentRunId !== undefined) this.requireRun(run.parentRunId);
     if (run.rootRunId !== run.id) this.requireRun(run.rootRunId);
-    this.asConflict(() => {
+    this.asConflict(() => this.db.transaction(() => {
       this.db.prepare(`
         INSERT INTO runs (
           id, session_id, workspace_id, parent_run_id, root_run_id, agent_definition_id,
@@ -405,7 +456,8 @@ export class SqliteRunStore implements RunStore {
         run.startedAt ?? null, run.finishedAt ?? null, run.finishReason ?? null,
         run.error === undefined ? null : encodeJson(run.error),
       );
-    }, `Could not create run: ${run.id}`);
+      if (owned) this.db.prepare('INSERT INTO owners VALUES(?,?,?)').run(run.id,process.pid,this.token);
+    }).immediate(), `Could not create run: ${run.id}`);
   }
 
   async getRun(id: string): Promise<RunSnapshot> {
@@ -420,8 +472,21 @@ export class SqliteRunStore implements RunStore {
     return rows.map(toRun);
   }
 
-  async commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, newEvents: NewRunEvent[]): Promise<RunEvent[]> {
+  async commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, newEvents: NewRunEvent[], command?: RunCommand, decision?: Approval): Promise<RunEvent[]> {
     return this.asConflict(() => this.db.transaction((): RunEvent[] => {
+      const owner = this.db.prepare('SELECT token FROM owners WHERE run_id=?').get(runId) as {token:string}|undefined;
+      if (owner && owner.token !== this.token) conflict('Another executor owns this run',{runId});
+      if (command) {
+        const queued = this.db.prepare('SELECT expires FROM inbox WHERE run_id=? AND id=?').get(runId,command.commandId) as {expires:number}|undefined;
+        if (queued && queued.expires <= Date.now()) conflict('Command expired',{runId});
+        this.db.prepare('INSERT INTO commands VALUES(?,?,?,?)').run(runId,command.commandId,encodeJson(command),new Date().toISOString());
+        this.db.prepare('DELETE FROM inbox WHERE run_id=? AND id=?').run(runId,command.commandId);
+      }
+      if (decision) {
+        const result = this.db.prepare("UPDATE approvals SET decision=?,decided_at=?,reason=? WHERE id=? AND run_id=? AND decision='pending'")
+          .run(decision.decision,decision.decidedAt ?? null,decision.reason ?? null,decision.id,runId);
+        if (!result.changes) conflict('Stale approval',{runId});
+      }
       const currentRow = this.requireRun(runId);
       if (currentRow.version !== expectedVersion) {
         conflict('Run version conflict', { runId, expectedVersion, actualVersion: currentRow.version });
@@ -518,11 +583,11 @@ export class SqliteRunStore implements RunStore {
     this.validateApproval(approval);
     this.asConflict(() => {
       this.db.prepare(`
-        INSERT INTO approvals (id, run_id, tool_call_id, decision, scope, created_at, decided_at, reason)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        INSERT INTO approvals (id, run_id, tool_call_id, decision, scope, created_at, decided_at, reason, expires_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `).run(
         approval.id, approval.runId, approval.toolCallId, approval.decision, approval.scope,
-        approval.createdAt, approval.decidedAt ?? null, approval.reason ?? null,
+        approval.createdAt, approval.decidedAt ?? null, approval.reason ?? null, approval.expiresAt ?? null,
       );
     }, `Could not create approval: ${approval.id}`);
   }
@@ -583,7 +648,7 @@ export class SqliteRunStore implements RunStore {
   }
 
   async close(): Promise<void> {
-    if (this.db.open) this.db.close();
+    if (this.db.open) { this.db.prepare('DELETE FROM owners WHERE token=?').run(this.token); this.db.close(); }
   }
 
   private migrate(): void {

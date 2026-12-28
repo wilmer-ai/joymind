@@ -21,6 +21,7 @@ export interface ToolView {
 }
 
 export interface ApprovalView {
+  details?: string;
   id: string;
   toolCallId: string;
   name: string;
@@ -107,7 +108,9 @@ export function deriveRunView(events: RunEvent[]): {
     if (event.type === 'tool.approval_required') {
       const id = text(payload.approvalId);
       if (id) {
+        const { resolved, entries, bytes } = (payload.preview ?? {}) as { resolved?: string; entries?: number; bytes?:number };
         approvals.set(id, {
+          details: [payload.source,payload.toolVersion,resolved,entries ? `${entries} / ${bytes} B` : undefined,payload.expiresAt].filter(Boolean).join(' · '),
           id,
           toolCallId: text(payload.toolCallId),
           name: text(payload.name),
@@ -118,7 +121,7 @@ export function deriveRunView(events: RunEvent[]): {
           createdAt: event.occurredAt,
         });
       }
-    } else if (event.type === 'approval.approved' || event.type === 'approval.rejected') {
+    } else if (event.type === 'approval.approved' || event.type === 'approval.rejected' || event.type === 'approval.invalidated') {
       const id = text(payload.approvalId);
       const approval = approvals.get(id);
       if (approval) {

@@ -20,7 +20,7 @@ export const budgetSchema = z.object({
 }).strict();
 export type Budget = z.infer<typeof budgetSchema>;
 
-export interface Usage { inputTokens: number; outputTokens: number; estimatedCostUsd?: number; toolCalls: number; steps: number }
+export interface Usage { usageUnknown?: boolean; inputTokens: number; outputTokens: number; estimatedCostUsd?: number; toolCalls: number; steps: number }
 
 export interface RunSnapshot {
   id: string;
@@ -91,7 +91,8 @@ export type RunCommand = { commandId: string } & (
   | { type: 'pause' }
   | { type: 'resume' }
   | { type: 'cancel'; reason?: string }
-  | { type: 'approve'; approvalId: string }
+  | { type: 'revoke' }
+  | { type: 'approve'; approvalId: string; sameFile?: boolean }
   | { type: 'reject'; approvalId: string; reason?: string }
   | { type: 'answer'; requestId: string; answer: string }
 );
@@ -129,6 +130,11 @@ export interface ModelRequest {
   signal: AbortSignal;
 }
 export interface ModelCapabilities {
+  protocol?: string;
+  endpoint?: string;
+  verification?: 'unknown' | 'verified' | 'unsupported';
+  verifiedAt?: string;
+  limitation?: string;
   streaming: boolean;
   toolCalling: boolean;
   structuredOutput: boolean;
@@ -150,6 +156,8 @@ export interface ToolCallRequest { id: string; runId: string; name: string; argu
 export interface ToolContext {
   workspacePath: string;
   signal: AbortSignal;
+  expectedPreview?: unknown;
+  validUntil?: number;
   approved?: boolean;
   onOutput?: (text: string) => void;
 }
@@ -174,5 +182,5 @@ export interface ToolDefinition<I = unknown, O = unknown> {
 }
 
 export interface Artifact { id: string; runId: string; kind: string; path: string; mime: string; size: number; checksum: string; createdAt: string }
-export interface Approval { id: string; runId: string; toolCallId: string; decision: 'pending' | 'approved' | 'rejected'; scope: string; createdAt: string; decidedAt?: string; reason?: string }
+export interface Approval { expiresAt?: string; id: string; runId: string; toolCallId: string; decision: 'pending' | 'approved' | 'rejected'; scope: string; createdAt: string; decidedAt?: string; reason?: string }
 export interface ToolCallRecord { id: string; runId: string; toolName: string; status: ToolCallStatus; arguments: unknown; result?: ToolResult; createdAt: string; updatedAt: string }

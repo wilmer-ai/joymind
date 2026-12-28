@@ -31,10 +31,11 @@ test('CLI blocks unapproved writes and executes an approved real workspace task'
   ]));
   const env = { JOYMIND_SCRIPT: script };
   const denied = await execute(['run', 'write result', '--workspace', workspace, '--db', db, '--json'], env);
+  expect((await execute(['run','write','--workspace',workspace,'--db',db,'--approve'],env)).code).toBe(3);
   expect(denied.code, `${denied.stdout}\n${denied.stderr}`).toBe(5);
   await expect(readFile(join(workspace, 'result.txt'), 'utf8')).rejects.toThrow();
 
-  const approved = await execute(['run', 'write result', '--workspace', workspace, '--db', db, '--approve', '--json'], env);
+  const approved = await execute(['run', 'write result', '--workspace', workspace, '--db', db, '--allow-write','result.txt', '--json'], env);
   expect(approved.stderr).toBe('');
   expect(approved.code).toBe(0);
   expect(await readFile(join(workspace, 'result.txt'), 'utf8')).toBe('Joymind E2E passed');

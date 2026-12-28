@@ -92,7 +92,7 @@ export class MemoryRunStore implements RunStore {
     return selected.map(clone);
   }
 
-  async commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, newEvents: NewRunEvent[]): Promise<RunEvent[]> {
+  async commit(runId: string, expectedVersion: number, patch: Partial<RunSnapshot>, newEvents: NewRunEvent[], command?: RunCommand, decision?: Approval): Promise<RunEvent[]> {
     const current = this.runs.get(runId) ?? notFound('Run', runId);
     if (current.version !== expectedVersion) {
       conflict('Run version conflict', { runId, expectedVersion, actualVersion: current.version });
@@ -120,6 +120,13 @@ export class MemoryRunStore implements RunStore {
       ...(event.causationId === undefined ? {} : { causationId: event.causationId }),
     }));
 
+    if (decision && this.approvals.get(decision.id)?.decision !== 'pending') conflict('Stale approval',{runId});
+    if (command) {
+      const key = this.commandKey(runId,command.commandId);
+      if (this.commands.has(key)) conflict('Duplicate command',{runId});
+      this.commands.set(key,clone(command));
+    }
+    if (decision) this.approvals.set(decision.id,clone(decision));
     this.runs.set(runId, updated);
     history.push(...committed);
     this.events.set(runId, history);

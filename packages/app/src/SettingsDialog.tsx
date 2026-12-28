@@ -141,7 +141,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
     }
   }
 
-  async function testConnection() {
+  async function testConnection(probe = false) {
     if (selected !== 'openai-compatible' && !status?.configured && !apiKey.trim()) {
       setError(t.setupRequired);
       return;
@@ -150,12 +150,18 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
     setError('');
     setFeedback('');
     try {
-      await bridge.testConnection({
+      const input = {
         provider: selected, model: model.trim(),
         ...(baseUrl.trim() ? { baseUrl: baseUrl.trim() } : {}),
         ...(apiKey.trim() ? { apiKey: apiKey.trim() } : {}),
-      });
-      setFeedback(t.connectionSucceeded);
+      };
+      if (probe) {
+        const result = await bridge.probeTools(input);
+        setFeedback([result.limitation ?? (locale === 'zh-CN' ? '工具回传已验证' : 'Tool round trip verified'), result.protocol, result.verifiedAt, result.maxContextTokens, result.maxOutputTokens].join(' · '));
+      } else {
+        await bridge.testConnection(input);
+        setFeedback(t.connectionSucceeded);
+      }
     } catch (cause) {
       setError(`${t.connectionFailed}: ${errorMessage(cause, t.operationFailed)}`);
     } finally {
@@ -193,7 +199,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
             <label><span>{t.baseUrl}</span><input aria-label={t.baseUrl} type="url" value={baseUrl} placeholder={definition.defaultBaseUrl ?? 'https://example.com/v1'} onChange={(event) => { setBaseUrls((previous) => ({ ...previous, [selected]: event.target.value })); setFetchedModels((previous) => ({ ...previous, [selected]: [] })); setFeedback(''); }} /></label>
             <p className="muted small field-hint">{t.baseUrlHint}{definition.apiKeyEnv && <> {t.apiKey}: <code>{definition.apiKeyEnv}</code></>}</p>
             {definition.modelList === 'qwen' && <><label><span>{t.modelListBaseUrl}</span><input aria-label={t.modelListBaseUrl} type="url" value={modelListBaseUrl} placeholder="https://<workspace>.cn-beijing.maas.aliyuncs.com" onChange={(event) => { setModelListBaseUrls((previous) => ({ ...previous, [selected]: event.target.value })); setFetchedModels((previous) => ({ ...previous, [selected]: [] })); setFeedback(''); }} /></label><p className="muted small field-hint">{t.modelListBaseUrlHint}</p></>}
-            <label><span>{t.apiKey}</span><input aria-label={t.apiKey} type="password" autoComplete="off" spellCheck={false} placeholder={status?.configured ? t.apiKeyPlaceholder : t.apiKeyPlaceholder} value={apiKey} onChange={(event) => setApiKey(event.target.value)} /></label>
+            <label><span>{t.apiKey}</span><input aria-label={t.apiKey} type="password" autoComplete="off" spellCheck={false} placeholder={status?.configured ? t.apiKeyPlaceholder : t.apiKeyPlaceholder} value={apiKey} onChange={(event) => { setApiKey(event.target.value); setFeedback(''); }} /></label>
             <div className="credential-status">{status?.source === 'encrypted' && <span className="secure-ok">{t.encryptedKey}</span>}{status?.source === 'environment' && <span className="secure-ok">{t.environmentKey}</span>}{!status?.configured && <span className="muted">{t.setupRequired}</span>}</div>
             <p className={`small ${settings?.encryptionAvailable ? 'secure-ok' : 'error-text'}`}>{settings?.encryptionAvailable ? t.secureStorage : t.encryptionUnavailable}</p>
             <p className="muted small settings-privacy">{t.providerSettingsHint}</p>
@@ -202,6 +208,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
             <div className="settings-actions">
               <button type="button" className="button secondary" disabled={busy !== undefined || definition.modelList === 'none'} title={definition.modelList === 'none' ? t.modelListUnsupported : undefined} onClick={() => void fetchModels()}>{busy === 'models' ? t.fetchingModels : t.fetchModels}</button>
               <button type="button" className="button secondary" disabled={busy !== undefined || !model.trim()} onClick={() => void testConnection()}>{busy === 'test' ? t.testing : t.testConnection}</button>
+              <button type="button" className="button secondary" disabled={busy !== undefined || !model.trim()} onClick={() => void testConnection(true)}>{locale === 'zh-CN' ? '验证工具调用' : 'Probe tools'}</button>
               <button type="button" className="button secondary" disabled={busy !== undefined || !apiKey.trim() || !settings?.encryptionAvailable} onClick={() => void saveKey()}>{t.saveKey}</button>
               {status?.source === 'encrypted' && <button type="button" className="button ghost danger-text" disabled={busy !== undefined} onClick={() => void removeKey()}>{t.deleteKey}</button>}
               <button type="button" className="button primary save-settings" disabled={busy !== undefined || !model.trim()} onClick={() => void savePreferences()}>{t.saveSettings}</button>

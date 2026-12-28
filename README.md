@@ -29,7 +29,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 - 支持三种权限模式：
   - **询问（Ask）**：每个非只读工具调用都逐次审批，保持默认安全行为。
   - **自动（Auto）**：Agent 对每个非只读调用显式给出 `execute`/`ask` 评估及原因；只有合法的 `execute` 才免审批，缺失、非法或选择 `ask` 时失败关闭并进入审批。
-  - **自主（Autonomous）**：用户启动前委托本次 Run，非只读工具不再逐次审批，但仍受 Workspace、工具白名单、预算、取消和工具安全策略约束。
+  - **自主（Autonomous）**：用户启动前委托本次 Run，普通文件写入可直接执行，删除与 Shell 每次确认，仍受 Workspace、工具白名单、预算、取消和工具安全策略约束。
 - Run 事件与快照记录本次实际权限模式；自动模式还记录评估原因，便于审计。
 - 通用偏好支持默认权限模式、运行过程“详细/简略”显示，以及工具时间线显隐；简略模式只隐藏已完成工具的参数、Diff 和输出摘要，审批卡片始终完整显示。
 - Assistant 回复以渲染后的 Markdown 呈现（GFM 标题、列表、代码块、表格、链接等），并经过 DOMPurify 消毒；脚本、样式注入和外部图片被禁止，链接仅允许 HTTP(S) 并通过系统浏览器打开。
@@ -129,7 +129,7 @@ pnpm dev
 pnpm dist
 ```
 
-桌面端打开后，可在右上角切换中文/English，也可使用顶部“语言”菜单切换；系统菜单会随当前语言即时更新。通过“设置”选择 Provider，输入或选择模型（可点击“获取模型列表”读取账户实际可用模型），保存密钥并测试连接。在“通用”偏好中设置默认权限模式、运行过程详略和工具时间线显隐。回到主界面选择项目文件夹、描述目标并启动；本次权限模式会显示在输入框附近，历史 Run 标题也会显示快照中的实际模式。文件写入、删除和 Shell 命令是否等待审批取决于当前权限模式：`ask` 逐次审批，`auto` 仅在 Agent 给出合法 `execute` 评估时免审批，`autonomous` 在启动前一次性委托后不再逐次询问。Assistant 的最终回复会按 Markdown 渲染，点击其中链接会交给系统浏览器打开。Scripted 离线演示无需密钥，但只用于熟悉运行流程，不会替代真实模型完成任务。
+桌面端打开后，可在右上角切换中文/English，也可使用顶部“语言”菜单切换；系统菜单会随当前语言即时更新。通过“设置”选择 Provider，输入或选择模型（可点击“获取模型列表”读取账户实际可用模型），保存密钥并测试连接。在“通用”偏好中设置默认权限模式、运行过程详略和工具时间线显隐。回到主界面选择项目文件夹、描述目标并启动；本次权限模式会显示在输入框附近，历史 Run 标题也会显示快照中的实际模式。删除和 Shell 命令每次确认。普通文件写入按模式执行，`ask` 逐次审批，`auto` 仅在 Agent 给出合法 `execute` 评估时免审批，`autonomous` 在启动前一次性委托后不再逐次询问。Assistant 的最终回复会按 Markdown 渲染，点击其中链接会交给系统浏览器打开。Scripted 离线演示无需密钥，但只用于熟悉运行流程，不会替代真实模型完成任务。
 
 CLI 离线冒烟与 Provider 目录：
 
@@ -144,7 +144,7 @@ DeepSeek 示例：
 DEEPSEEK_API_KEY=<你的密钥> node packages/cli/dist/index.js run "检查当前项目" --workspace . --provider deepseek --model deepseek-flash --locale zh-CN
 ```
 
-CLI 的 `run` 子命令同样支持 `--permission ask|auto|autonomous`（默认 `ask`）；权限模式会写入 AgentDefinition 与 Run 快照。
+CLI 的 `run` 子命令同样支持 `--permission ask|auto|autonomous`（默认 `ask`）；权限模式会写入 AgentDefinition 与 Run 快照。全局批准参数已停用，单次创建指定新文件可使用 `--allow-write result.txt`。双轮工具能力探测用 `providers probe deepseek`，该命令会调用配置的远程服务。
 
 | Provider | 密钥环境变量 | Base URL 环境变量 |
 | --- | --- | --- |

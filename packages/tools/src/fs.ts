@@ -1,10 +1,12 @@
-import { open, readFile, readdir, rm, stat, writeFile } from 'node:fs/promises';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { open, readFile, readdir, rm, stat, writeFile, link, rename, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { z } from 'zod';
 import type { ToolContext, ToolDefinition } from '@joymind/core';
 import { approvalRequired, ToolError } from './errors.js';
-import { resolveWorkspacePath } from './paths.js';
+import { resolveWorkspacePath, sensitive } from './paths.js';
 
 const MAX_READ_BYTES = 1024 * 1024;
 const MAX_WRITE_BYTES = 1024 * 1024;
@@ -100,7 +102,7 @@ async function executeRead(input: ReadInput, context: ToolContext) {
 
 async function executeList(input: ListInput, context: ToolContext) {
   const resolved = await resolveWorkspacePath(context.workspacePath, input.path, { allowWorkspaceRoot: true });
-  const entries = await readdir(resolved, { withFileTypes: true });
+  const entries = (await readdir(resolved, { withFileTypes: true })).filter(entry => !sensitive(entry.name));
   entries.sort((left, right) => left.name.localeCompare(right.name));
   const selected = entries.slice(0, input.maxEntries);
   return {
@@ -129,7 +131,7 @@ async function executeSearch(input: SearchInput, context: ToolContext) {
       const entries = await readdir(current, { withFileTypes: true });
       for (let index = entries.length - 1; index >= 0; index -= 1) {
         const entry = entries[index];
-        if (entry !== undefined && !entry.isSymbolicLink()) pending.push(path.join(current, entry.name));
+        if (entry !== undefined && !sensitive(entry.name) && !entry.isSymbolicLink()) pending.push(path.join(current, entry.name));
       }
       continue;
     }
@@ -154,36 +156,83 @@ async function executeSearch(input: SearchInput, context: ToolContext) {
   return { matches, filesSearched, truncated };
 }
 
-async function prepareWrite(input: WriteInput, context: ToolContext) {
-  const resolved = await resolveWorkspacePath(context.workspacePath, input.path, {
-    allowMissing: true,
-    allowWorkspaceRoot: false,
-  });
-  let previous = '';
-  try {
-    previous = await readFile(resolved, 'utf8');
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-  }
-  return { resolved, diff: createTwoFilesPatch(input.path, input.path, previous, input.content, '', '', { context: 3 }) };
-}
+function digest(value: Buffer | string) { return createHash('sha256').update(value).digest('hex'); }
 
 async function previewWrite(input: WriteInput, context: ToolContext) {
-  return { diff: (await prepareWrite(input, context)).diff };
+  const resolved = await resolveWorkspacePath(context.workspacePath, input.path, {allowMissing:true});
+  const info = await stat(resolved).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  if (info && (!info.isFile() || info.size > MAX_WRITE_BYTES)) throw new ToolError('permission_denied', 'Only regular files up to 1 MiB may be replaced');
+  const previous = info ? await readFile(resolved) : Buffer.alloc(0);
+  if (containsBinaryData(previous) || !previous.equals(Buffer.from(previous.toString()))) throw new ToolError('permission_denied', 'Cannot replace non-UTF-8 content');
+  return { resolved, exists: !!info, mode: info ? info.mode & 0o777 : 0o600, before: digest(previous), after: digest(input.content),
+    diff: createTwoFilesPatch(input.path, input.path, previous.toString(), input.content, '', '', { context: 3 }) };
+}
+
+async function previewDelete(input: DeleteInput, context: ToolContext) {
+  const resolved = await resolveWorkspacePath(context.workspacePath, input.path);
+  const hash = createHash('sha256');
+  let entries = 0;
+  let bytes = 0;
+  async function visit(target: string) {
+    context.signal.throwIfAborted();
+    const info = await lstat(target);
+    if (++entries > 1000 || (!info.isDirectory() && !info.isFile()) || sensitive(path.basename(target))) throw new ToolError('permission_denied','Unsafe or oversized deletion');
+    hash.update(JSON.stringify([target, info.mode, info.size]));
+    if (info.isDirectory()) {
+      if (!input.recursive) throw new ToolError('permission_denied','Directory deletion requires recursive approval');
+      for (const name of (await readdir(target)).sort()) await visit(path.join(target,name));
+    } else {
+      bytes += info.size;
+      if (bytes > 16 * MAX_WRITE_BYTES) throw new ToolError('permission_denied','Deletion exceeds preview limit');
+      hash.update(digest(await readFile(target)));
+    }
+  }
+  await visit(resolved);
+  return { resolved, exists:true, before:hash.digest('hex'), entries, bytes, recursive:input.recursive };
+}
+
+// Cooperating Joymind writers use a common exclusive lock. External editors are
+// checked again immediately before replacement but are not subject to this lock.
+async function guarded<T extends {resolved:string}, R>(context:ToolContext, inspect:()=>Promise<T>, operation:(snapshot:T, check:()=>Promise<void>)=>Promise<R>) {
+  const snapshot = await inspect();
+  const lockPath = path.join(path.dirname(snapshot.resolved), '.joymind-lock-' + digest(snapshot.resolved.toLowerCase()));
+  const lock = await open(lockPath,'wx',0o600);
+  try {
+    const check = async () => {
+      if (!isDeepStrictEqual(context.expectedPreview ?? snapshot, await inspect()) || (context.validUntil && Date.now() >= context.validUntil)) throw new ToolError('stale_preview','File preview has changed');
+      context.signal.throwIfAborted();
+    };
+    return await operation(snapshot,check);
+  } finally {
+    await lock.close();
+    await rm(lockPath,{force:true});
+  }
 }
 
 async function executeWrite(input: WriteInput, context: ToolContext) {
   if (context.approved !== true) throw approvalRequired('fs.write');
-  const { resolved, diff } = await prepareWrite(input, context);
-  await writeFile(resolved, input.content, 'utf8');
-  return { path: input.path, bytesWritten: Buffer.byteLength(input.content, 'utf8'), diff };
+  return guarded(context, () => previewWrite(input,context), async ({resolved,diff,mode,exists},check) => {
+    const temporary = path.join(path.dirname(resolved),'.joymind-write-'+randomUUID());
+    await writeFile(temporary,input.content,{flag:'wx',mode});
+    try {
+      await check();
+      if (exists) await rename(temporary,resolved);
+      else await link(temporary,resolved);
+    } finally { await rm(temporary,{force:true}); }
+    return { path: input.path, bytesWritten: Buffer.byteLength(input.content, 'utf8'), diff };
+  });
 }
 
 async function executeDelete(input: DeleteInput, context: ToolContext) {
   if (context.approved !== true) throw approvalRequired('fs.delete');
-  const resolved = await resolveWorkspacePath(context.workspacePath, input.path, { allowWorkspaceRoot: false });
-  await rm(resolved, { recursive: input.recursive, force: false });
-  return { path: input.path, recursive: input.recursive };
+  return guarded(context, () => previewDelete(input,context), async ({resolved},check) => {
+    await check();
+    await rm(resolved, { recursive: input.recursive, force: false });
+    return { path: input.path, recursive: input.recursive };
+  });
 }
 
 export function createFileTools(): ToolDefinition[] {
@@ -211,7 +260,7 @@ export function createFileTools(): ToolDefinition[] {
     {
       name: 'fs.delete', version: '0.1.0', description: 'Delete a workspace file or directory after approval; recursion is opt-in.',
       inputSchema: deleteInput, outputSchema: deleteOutput, jsonSchema: modelSchema(deleteInput), risk: 'write',
-      capabilities: ['filesystem:delete'], idempotency: 'idempotent', execute: executeDelete,
+      capabilities: ['filesystem:delete'], idempotency: 'idempotent', preview: previewDelete, execute: executeDelete,
     },
   ];
 }

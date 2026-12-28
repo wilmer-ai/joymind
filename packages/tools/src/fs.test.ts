@@ -115,3 +115,25 @@ describe('workspace file safety', () => {
     await expect(readFile(join(workspacePath, 'existing.txt'), 'utf8')).resolves.toBe('before\n');
   });
 });
+
+it('protects a newly created file against concurrent stale writes and deletes',async()=>{
+ const path='one.txt';
+ const tool=createBuiltinTools().find(t=>t.name==='fs.write')!;
+ const input={path,content:'one'};
+ const expectedPreview=await tool.preview?.(input,context);
+ const results=await Promise.all([1,2].map(()=>call('fs.write',input,{approved:true,expectedPreview})));
+ expect(results.filter(r=>r.status==='success')).toHaveLength(1);
+ const del=createBuiltinTools().find(t=>t.name==='fs.delete')!;
+ const old=await del.preview?.({path,recursive:false},context);
+ await writeFile(join(workspacePath,path),'two');
+ expect((await call('fs.delete',{path},{approved:true,expectedPreview:old})).error?.code).toBe('stale_preview');
+ expect((await call('fs.write',input,{approved:true,validUntil:Date.now()-1})).error?.code).toBe('stale_preview');
+ expect(await readFile(join(workspacePath,path),'utf8')).toBe('two');
+});
+
+it('omits sensitive files from read, listing and search',async()=>{
+ await writeFile(join(workspacePath,'.env.local'),'needle');
+ expect((await call('fs.read',{path:'.env.local'})).error?.code).toBe('permission_denied');
+ expect(JSON.stringify((await call('fs.list',{})).content)).not.toContain('.env.local');
+ expect(JSON.stringify((await call('fs.search',{query:'needle'})).content)).not.toContain('needle');
+});

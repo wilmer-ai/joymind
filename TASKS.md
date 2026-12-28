@@ -4,8 +4,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 文档版本 | 0.4.0 |
-| 对应 SPEC | JM-SPEC-001 0.4.0 |
+| 文档版本 | 0.4.1 |
+| 对应 SPEC | JM-SPEC-001 0.4.1 |
 | 当前阶段 | M2 多模型、权限模式、双语与发布验收 |
 | 目标 | 先交付可靠的单 Agent，再扩展桌面、Extension 和 Super Agent |
 
@@ -32,6 +32,24 @@
 - `done`：实现、测试、文档和审查均完成。
 
 任务 ID 不因拆分子任务而复用；新增任务使用下一个未占用编号。
+
+### 两批开发验收记录
+
+[路线与原始验收标准](./docs/agent-backlog-2026-12-28.md)及[差距调研](./docs/agent-gap-analysis-2026-12-28.md)保留基线 134656a。下表按可复查的本次证据更新，早期阶段状态不替代发布签收。
+
+#### 第一批 · R01–R07 · 2026-12-28
+
+| 编号 | 状态 | 交付与证据 |
+| --- | --- | --- |
+| R01 | in_progress | 已修复依赖声明生成顺序、E2E 和 evals 类型检查、系统菜单与 Electron 准备。macOS 全套通过，Windows 新矩阵待 CI 实跑 |
+| R02 | done | 两条 HTTP/SSE 路径、6 个别名及冲突校验、auto 描述和历史剥离，见 providers/round-trip 与 runtime/safety |
+| R03 | done | 能力记录、连接与探测分离、Responses 限制和 DeepSeek 非思考路径。模拟服务通过，真实 API 另见 R14 |
+| R04 | done | 变更后重审、重复点击、过期写入、并发创建及删除前复核，见 runtime/safety 与 tools/fs |
+| R05 | done | 三模式的强制复核、敏感文件拒绝、单文件短期委托及撤销、端点确认。未提供系统沙箱 |
+| R06 | done | 逐调用预算、末轮用量、长度、无进展和在途超时测试通过 |
+| R07 | done | v4 进程归属与转发、审批事务、双实例恢复。真实 Electron 取消在途 CLI 的反馈小于 500 ms，含迟到工具回归 |
+
+本机 macOS arm64、Node 22.24、pnpm 11.22。冻结安装、build、lint、10 个包 typecheck、test、test:e2e 和 eval 通过。单测及集成共 116 项（core 3、app 5、storage 21、providers 28、tools 23、runtime 25、cli 1、desktop 10），另有 Electron/CLI E2E 7 项和 scripted 基线 1 项。R14、R16–R18 的真实账号、备份与安装发布门槛保持开放。
 
 ### 当前实施状态
 
@@ -351,7 +369,7 @@ M2 内部：Electron 壳与 UI 基础可并行；E2E 必须最后集成
   - 通用偏好：默认权限模式、运行过程详略、工具时间线显隐；简略模式不隐藏审批内容。
   - Assistant Markdown 渲染、DOMPurify 白名单消毒、CSP 与受限外链 IPC。
   - 中英文 Electron 系统菜单、语言即时切换和菜单动作 IPC。
-- **验收**：自动模式仅在合法 `execute` 时免审批，缺失/非法评估进入审批且不产生副作用；自主模式不逐次询问但仍受 Workspace/预算/取消约束；旧 Run/偏好安全迁移；Markdown 不执行脚本/样式/表单/外部图片；系统菜单随语言切换；Run 快照记录实际权限模式。
+- **验收**：自动模式仅在合法 `execute` 时免审批，缺失/非法评估进入审批且不产生副作用；自主模式普通写入不逐次询问，删除和 Shell 强制确认，仍受 Workspace/预算/取消约束；旧 Run/偏好安全迁移；Markdown 不执行脚本/样式/表单/外部图片；系统菜单随语言切换；Run 快照记录实际权限模式。
 - **验证**：Core/Runtime/Storage/Desktop 单测、App build、权限/Markdown/菜单 E2E、全量 lint/typecheck/test/test:e2e/eval 与打包后 E2E。
 
 ### M2 里程碑验收

@@ -15,6 +15,7 @@ export const channels = {
   secretSettings: 'joymind:secrets:settings',
   secretSave: 'joymind:secrets:save',
   secretDelete: 'joymind:secrets:delete',
+  probeTools: 'joymind:providers:probe',
   connectionTest: 'joymind:providers:test',
   modelList: 'joymind:providers:models',
   preferencesGet: 'joymind:preferences:get',
@@ -90,7 +91,8 @@ export const runCommandSchema = z.discriminatedUnion('type', [
   z.object({ commandId: commandIdSchema, type: z.literal('pause') }).strict(),
   z.object({ commandId: commandIdSchema, type: z.literal('resume') }).strict(),
   z.object({ commandId: commandIdSchema, type: z.literal('cancel'), reason: z.string().max(2000).optional() }).strict(),
-  z.object({ commandId: commandIdSchema, type: z.literal('approve'), approvalId: approvalIdSchema }).strict(),
+  z.object({ commandId: commandIdSchema, type:z.literal('revoke') }).strict(),
+  z.object({ commandId: commandIdSchema, type: z.literal('approve'), sameFile: z.boolean().optional(), approvalId: approvalIdSchema }).strict(),
   z.object({ commandId: commandIdSchema, type: z.literal('reject'), approvalId: approvalIdSchema, reason: z.string().max(2000).optional() }).strict(),
   z.object({ commandId: commandIdSchema, type: z.literal('answer'), requestId: z.string().min(1).max(200), answer: z.string().max(20_000) }).strict(),
 ]);

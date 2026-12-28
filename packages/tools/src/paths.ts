@@ -18,9 +18,14 @@ function isWithin(root: string, candidate: string): boolean {
   return relative === '' || (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative));
 }
 
+export function sensitive(name: string) {
+  return /^(?:\.env(?:\..*)?|\.git|\.ssh|\.aws|\.gnupg|\.joymind(?:-.*)?|\.npmrc|\.netrc|id_(?:rsa|ed25519)|credentials(?:\.json)?|.*\.(?:pem|key|p12))$/i.test(name.replace(/[ .]+$/, '')) || name.includes(':');
+}
+
 function validateRelativePath(requestedPath: string): void {
   if (
-    requestedPath.includes('\0')
+    requestedPath.split(/[\\/]/).some(sensitive)
+    || requestedPath.includes('\0')
     || path.posix.isAbsolute(requestedPath)
     || path.win32.isAbsolute(requestedPath)
     || /^[a-zA-Z]:/.test(requestedPath)
@@ -59,7 +64,7 @@ export async function resolveWorkspacePath(
     resolved = path.join(parent, path.basename(candidate));
   }
 
-  if (!isWithin(workspace, resolved)) throw denied(requestedPath);
+  if (!isWithin(workspace, resolved) || path.relative(workspace, resolved).split(path.sep).some(sensitive)) throw denied(requestedPath);
   if (!options.allowWorkspaceRoot && resolved === workspace) {
     throw new ToolError('permission_denied', 'The workspace root is not a valid target for this operation', {
       details: { path: requestedPath },

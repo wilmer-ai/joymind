@@ -1,4 +1,4 @@
-import type { PermissionMode, RunCommand, RunEvent, RunSnapshot } from '@joymind/core';
+import type { ModelCapabilities, PermissionMode, RunCommand, RunEvent, RunSnapshot } from '@joymind/core';
 
 export type ProviderId = 'scripted' | 'openai' | 'deepseek' | 'anthropic' | 'gemini' | 'moonshot' | 'qwen' | 'zhipu' | 'openai-compatible';
 export type SecretProviderId = Exclude<ProviderId, 'scripted'>;
@@ -69,6 +69,7 @@ export interface JoymindBridge {
   getCatalog(): Promise<ProviderDefinition[]>;
   selectWorkspace(): Promise<{ path: string | null }>;
   openExternal(url: string): Promise<{ opened: boolean }>;
+  probeTools(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<ModelCapabilities>;
   testConnection(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<{ connected: boolean }>;
   listModels(input: { provider: SecretProviderId; baseUrl?: string; modelListBaseUrl?: string; apiKey?: string }): Promise<{ models: string[] }>;
   onMenuAction(listener: (action: MenuAction) => void): Unsubscribe;
