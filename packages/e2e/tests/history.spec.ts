@@ -61,6 +61,39 @@ test('reload, read artifact, continue as reviewer and delete only session data',
   }
 });
 
+test('pausing an approval keeps the shell blocked and preserves both output streams and the error', async () => {
+  const command = `"${process.execPath}" -e "require('fs').appendFileSync('executed.txt','once');console.log('out-line');console.error('err-line');process.exitCode=7"`;
+  const { dir, launch } = await prepare([
+    [{ type: 'tool_call', call: { id: 'shell', name: 'shell.exec', arguments: { command } } }],
+    [{ type: 'text_delta', text: 'Command failure recorded' }],
+  ]);
+  const marker = join(dir, 'executed.txt');
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await win.getByLabel('Goal', { exact: true }).fill('Inspect a command failure');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    const approval = win.getByRole('button', { name: 'Approve this action' });
+    await expect(approval).toBeVisible();
+    await win.getByRole('button', { name: 'Pause', exact: true }).click();
+    await expect(win.locator('.run-heading .status')).toHaveText('Paused');
+    await expect(approval).toBeHidden();
+    await win.getByRole('button', { name: 'Resume', exact: true }).click();
+    await expect(approval).toBeVisible();
+    await expect(readFile(marker, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    await approval.click();
+    await expect(win.getByText('Command failure recorded', { exact: true })).toBeVisible();
+    const tool = win.locator('.tool-content');
+    await expect(tool.locator('.stream-output:not(.error-text)')).toContainText('stdout · out-line');
+    await expect(tool.locator('.stream-output.error-text')).toContainText('stderr · err-line');
+    await expect(tool.locator('p.error-text')).toHaveText('Command exited with code 7');
+    await expect(tool.getByText('exit 7', { exact: true })).toBeVisible();
+    expect(await readFile(marker, 'utf8')).toBe('once');
+  } finally {
+    await app.close();
+  }
+});
+
 test('measure fresh profiles, local feedback and committed event visibility', async () => {
   test.setTimeout(90000);
   const cold: number[] = [],
