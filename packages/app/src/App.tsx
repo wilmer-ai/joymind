@@ -251,6 +251,7 @@ function Welcome({ onConfigure, onDemo, onExample }: { onConfigure: () => void; 
 function RunDetails({
   run,
   busy,
+  cancelling,
   preferences,
   onCommand,
   onConfigure,
@@ -260,6 +261,7 @@ function RunDetails({
 }: {
   run: RunState | undefined;
   busy: boolean;
+  cancelling: boolean;
   preferences: Preferences;
   onCommand: (command: RunCommand) => void;
   onOpenLink: (url: string) => void;
@@ -318,9 +320,10 @@ function RunDetails({
               className="button ghost danger-text"
               type="button"
               disabled={busy}
+              aria-live="polite"
               onClick={() => onCommand({ commandId: newCommandId(), type: 'cancel', reason: t.cancelReason })}
             >
-              {t.cancel}
+              {cancelling ? t.cancelling : t.cancel}
             </button>
           )}
         </div>
@@ -443,7 +446,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const [startingGoal, setStartingGoal] = useState('');
   const starting = startingGoal.length > 0;
   const [selecting, setSelecting] = useState(false);
-  const [commandBusy, setCommandBusy] = useState(false);
+  const [pendingCommand, setPendingCommand] = useState<{ runId: string; type: RunCommand['type'] }>();
   const [globalError, setGlobalError] = useState('');
   const [historyLoading, setHistoryLoading] = useState(false);
   const [settings, setSettings] = useState<SecretSettings>();
@@ -690,8 +693,8 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   }
 
   async function sendCommand(command: RunCommand) {
-    if (!state.selectedRunId) return;
-    setCommandBusy(true);
+    if (!state.selectedRunId || pendingCommand) return;
+    setPendingCommand({ runId: state.selectedRunId, type: command.type });
     try {
       const snapshot = await bridge.command(state.selectedRunId, command);
       if (command.type === 'resume') setReconnect((v) => v + 1);
@@ -705,7 +708,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         /* The next selection retries the stream. */
       }
     } finally {
-      setCommandBusy(false);
+      setPendingCommand(undefined);
     }
   }
 
@@ -1112,7 +1115,8 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         ) : (
           <RunDetails
             run={selectedRun}
-            busy={commandBusy}
+            busy={!!pendingCommand}
+            cancelling={pendingCommand?.type === 'cancel' && pendingCommand.runId === state.selectedRunId}
             preferences={preferences}
             onOpenLink={(url) => {
               void bridge.openExternal(url).catch((cause: unknown) => setGlobalError(errorMessage(cause, t.operationFailed)));

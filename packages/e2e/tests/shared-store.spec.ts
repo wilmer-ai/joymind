@@ -64,8 +64,10 @@ test('desktop leaves a live CLI owner alone and stops it within 500ms', async ()
   });
   const done = new Promise<number | null>((resolve) => cli.once('exit', resolve));
   let output = '';
+  let cancelledAt: number | undefined;
   cli.stdout.on('data', (b: Buffer) => {
     output += b.toString();
+    if (cancelledAt === undefined && output.includes('"type":"run.cancelled"')) cancelledAt = Date.now();
   });
   try {
     await expect.poll(() => output).toContain('run.started');
@@ -80,10 +82,38 @@ test('desktop leaves a live CLI owner alone and stops it within 500ms', async ()
       await win.getByRole('button', { name: /Live owner/ }).click();
       const cancel = win.getByRole('button', { name: /^(取消|Cancel|取消任务)$/ }).first();
       await expect(cancel).toBeVisible();
-      const start = Date.now();
+      // Playwright waits for stable animation frames before dispatching a real click.
+      // Start at the input event, and stop at the CLI stream rather than the next poll.
+      await win.evaluate(() => {
+        window.addEventListener('click', (event) => {
+          performance.mark('cancel-click', { startTime: event.timeStamp });
+          const observer = new MutationObserver(() => {
+            const header = document.querySelector<HTMLElement>('.run-header');
+            if (header && /正在取消|Cancelling|已取消|Cancelled/.test(header.innerText)) {
+              performance.mark('cancel-visible');
+              observer.disconnect();
+            }
+          });
+          observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+        }, {
+          capture: true,
+          once: true,
+        });
+      });
+      const requestedAt = Date.now();
       await cancel.click();
-      await expect.poll(() => output, { intervals: [10, 20, 30] }).toContain('run.cancelled');
-      expect(Date.now() - start).toBeLessThan(500);
+      const clickedAt = await win.evaluate(() =>
+        Math.round(performance.timeOrigin + performance.getEntriesByName('cancel-click', 'mark')[0]!.startTime),
+      );
+      await expect.poll(() => cancelledAt, { intervals: [10, 20, 30] }).toBeDefined();
+      const feedbackMs = cancelledAt! - clickedAt;
+      console.log('Cancel timing ms', JSON.stringify({ beforeClick: clickedAt - requestedAt, feedback: feedbackMs }));
+      expect(feedbackMs).toBeGreaterThanOrEqual(0);
+      expect(feedbackMs).toBeLessThan(500);
+      await expect(win.locator('.run-heading .status')).toHaveText(/^(已取消|Cancelled)$/);
+      const uiMs = await win.evaluate(() => performance.measure('ui-cancel', 'cancel-click', 'cancel-visible').duration);
+      console.log('Cancel UI feedback ms', uiMs);
+      expect(uiMs).toBeLessThan(500);
       expect(await done).toBe(2);
       expect(output).not.toContain('too late');
       expect(output).toContain('run.stopped');
