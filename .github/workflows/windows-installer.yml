@@ -1,9 +1,13 @@
 name: Windows installer acceptance
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
 permissions:
   contents: read
 jobs:
   lifecycle:
+    if: github.event_name == 'workflow_dispatch' || contains(github.event.head_commit.message, '[windows-installer]')
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
