@@ -149,6 +149,8 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 
 [`6e7dd39` 的 Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52471601194) 通过。新增单步断言在 [macOS Intel](https://github.com/wilmer-ai/joymind/actions/runs/52471601122) 和 [Windows 安装版](https://github.com/wilmer-ai/joymind/actions/runs/52471601120) 定位到后台弹窗重新打开并拦截审批点击。将关闭事件延迟两帧可在本机复现。已将弹窗可见性与通知刷新分开管理，增加延迟关闭回归，保留真实点击、审批和安装启动次数校验。
 
+[`2f647a0`](https://github.com/wilmer-ai/joymind/commit/2f647a0d3b1fd3206c2da5c05a5073d775dbf120) 修复弹窗遮挡，延迟关闭及通知跳转测试本机三轮 6/6。[Windows 源码 CI](https://github.com/wilmer-ai/joymind/actions/runs/52472535605) 中 Ask 模式合并测试用时 5.96 秒，超过单项 5 秒上限。将三种权限模式下的 Shell、删除和敏感路径拆成 9 个独立用例，逐项关闭数据库和计时器。每项仍使用真实 SQLite，补充审批数和禁止执行断言。运行时测试文件改为串行，保留原超时和并发场景，运行时回归 57/57。拆分后本机共 172 项单元与集成通过，源码和解包应用端到端各 17/17，基线 26/26。原性能断言下四项 P95 为 601、15、24、42 ms。
+
 外部条件仍有三组真实云端 API（R14、R18）、具备 Actions 写权限的 gh 登录（E02）和 Windows 签名证书、密码及指纹（E03）。本机 SSH 推送与 gh 手动触发权限分开验证。第六批保持未签名候选版范围。
 
 ### 当前实施状态

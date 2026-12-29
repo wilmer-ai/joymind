@@ -74,35 +74,38 @@ it('scopes a grant to one file and revokes it mid-run', async () => {
   expect(await c.approvals()).toHaveLength(3);
 });
 
-it.each(['auto', 'ask', 'autonomous'] as const)(
-  'requires review for deletes and shell, denies sensitive targets in %s',
-  async (mode) => {
-    for (const name of ['shell.exec', 'fs.delete']) {
-      const c = await setup(
-        [
-          {
-            type: 'tool_call',
-            call: {
-              id: 'x',
-              name,
-              arguments: {
-                ...(name === 'fs.delete' ? { path: 'test.txt' } : { command: 'echo test' }),
-                __joymind_permission: { decision: 'execute' },
-              },
+// Each case owns one real SQLite database. Release its watch timers and file
+// handles before starting another policy check, including on slow CI disks.
+for (const mode of ['auto', 'ask', 'autonomous'] as const) {
+  it.each(['shell.exec', 'fs.delete'])('requires review in ' + mode + ' for %s', async (name) => {
+    const c = await setup(
+      [
+        {
+          type: 'tool_call',
+          call: {
+            id: 'x',
+            name,
+            arguments: {
+              ...(name === 'fs.delete' ? { path: 'test.txt' } : { command: 'echo test' }),
+              __joymind_permission: { decision: 'execute' },
             },
           },
-        ],
-        mode,
-        {},
-        'test',
-      );
-      await c.wait('waiting_for_approval');
-      expect((await c.events()).some((e) => e.type === 'tool.started')).toBe(false);
-    }
+        },
+      ],
+      mode,
+      {},
+      'test',
+    );
+    await c.wait('waiting_for_approval');
+    expect((await c.events()).some((e) => e.type === 'tool.started')).toBe(false);
+    expect(await c.approvals()).toHaveLength(1);
+  });
+  it('denies sensitive targets in ' + mode, async () => {
     const denied = await setup([write('.env')], mode);
     expect((await denied.wait('failed')).error?.code).toBe('permission_denied');
-  },
-);
+    expect((await denied.events()).some((e) => e.type === 'tool.started')).toBe(false);
+  });
+}
 
 it('caps tools inside one response, detects repeated results and enforces last usage and length', async () => {
   const batch = await setup([write(), write('other')], 'autonomous', { maxToolCalls: 1 });
