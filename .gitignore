@@ -18,3 +18,4 @@ release/
 *.sqlite*
 
 evals/evaluation*.json
+evals/readonly.json

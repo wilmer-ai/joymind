@@ -1,3 +1,4 @@
+import type { GraphState, SuperviseRequest } from './graph.js';
 import { z } from 'zod';
 
 export const runStatuses = [
@@ -72,7 +73,7 @@ export interface RunSnapshot {
   startedAt?: string;
   finishedAt?: string;
   finishReason?: string;
-  error?: NormalizedError;
+  error?: NormalizedError | undefined;
 }
 
 export interface ProjectPreview {
@@ -171,6 +172,8 @@ export interface StartRunRequest {
 }
 
 export interface AgentRuntime {
+  supervise(request: SuperviseRequest): Promise<RunSnapshot>;
+  graph(id: string): Promise<GraphState & { root: RunSnapshot; runs: RunSnapshot[] }>;
   start(request: StartRunRequest): Promise<RunSnapshot>;
   command(runId: string, command: RunCommand): Promise<RunSnapshot>;
   get(runId: string): Promise<RunSnapshot>;

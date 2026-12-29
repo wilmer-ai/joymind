@@ -48,3 +48,11 @@ pnpm eval:live --provider deepseek --model "$DEEPSEEK_MODEL" --out evaluation-de
 - 账单金额 `actualCost` 未接入，保持 `null`。真实组可同时传 `--inputUsd` 和 `--outputUsd`，单位为每百万 Token 的美元价格。`estimatedCost` 仅合计 `pricedCases` 个有完整计量的用例，忽略折扣、缓存价与缺失用量，不能用于对账。`recordedTokens` 只统计已上报值。
 - 本地默认对照 [baseline.json](./baseline.json)。真实组默认无基线，需要与上一份同配置真实报告对比时追加 `--baseline evaluation-compat.json` 等。`different` 表示指纹不同，输出空差值并以非零退出。版本化更新时先审核用例、来源、工具定义和预算变化，再用全绿报告的日期、平台、配置、指纹、汇总及用例 ID 更新基线。禁止用失败报告刷新基线。
 - 归档前复核内容，另记 `git rev-parse HEAD`、固定模型 ID、账号限额、平台和签名状态。仅提交去敏汇总。取消、异常或杀死测试进程时检查临时目录残留。
+
+## N09 只读子任务对照
+
+仓库根目录执行 `pnpm eval:readonly --out readonly.json`。结果位于 `evals/readonly.json`，两套平台 CI 将其与 `evaluation.json` 一同留档。
+
+[试验](./src/readonly.ts)把 core 与 tools 的 package.json 复制到临时目录。单 Agent 和两个只读子任务分别报告包名、版本及文件来源。另对 1、2、4 个文件提取编号。两条路径均使用实际 fs.read，离线模型只能从收到的工具输出提取答案。多 Agent 另计一次规划。每组核对答案、读取来源、工作区未变、并发峰值、根账与子产物校验和。失败会返回非零退出码。取消与中断由[运行时测试](../packages/runtime/src/supervisor.test.ts)和[独立 CLI 进程测试](../packages/e2e/tests/cli.spec.ts)覆盖。
+
+Token 来自本地估算，输入和输出每百万分别假定 1、2 美元，模拟每次响应等待 8 ms。耗时包括启动 Run 至读完终态事件。试验衡量编排开销，不据此推断模型能力、真实账单或线上加速。

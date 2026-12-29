@@ -1,0 +1,6 @@
+[
+  [{ "type": "tool_call", "call": { "id": "read-core", "name": "fs.read", "arguments": { "path": "packages/core/package.json" } } }],
+  [{ "type": "text_delta", "text": "packages/core/package.json 中的包为 @joymind/core，版本 0.5.0-rc.1。" }],
+  [{ "type": "tool_call", "call": { "id": "read-tools", "name": "fs.read", "arguments": { "path": "packages/tools/package.json" } } }],
+  [{ "type": "text_delta", "text": "packages/tools/package.json 的依赖中包含 @joymind/core。" }]
+]

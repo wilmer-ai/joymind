@@ -27,8 +27,11 @@ jobs:
       - run: pnpm test:e2e
       - run: pnpm release:check
       - run: pnpm eval --out evaluation.json
+      - run: pnpm eval:readonly --out readonly.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: evaluation-${{ inputs.os }}
-          path: evals/evaluation.json
+          path: |
+            evals/evaluation.json
+            evals/readonly.json

@@ -1,6 +1,20 @@
-import type { Approval, Artifact, NewRunEvent, RunCommand, RunEvent, RunSnapshot, Session, ToolCallRecord, Workspace } from './types.js';
+import type { GraphState } from './graph.js';
+import type {
+  Approval,
+  Artifact,
+  NewRunEvent,
+  RunCommand,
+  RunEvent,
+  RunSnapshot,
+  Session,
+  ToolCallRecord,
+  Workspace,
+} from './types.js';
 
 export interface RunStore {
+  graph(rootId: string): GraphState | undefined;
+  tree(rootId: string): RunSnapshot[];
+  readOutput(id: string): { artifact: Artifact; text: string };
   settling?(id: string): boolean;
   saveOutput?(runId: string, source: string, text: string): Promise<Artifact>;
   listSessionRuns?(sessionId: string): Promise<RunSnapshot[]>;

@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "inspect",
+      "title": "读取核心包清单",
+      "objective": "读取 packages/core/package.json 并报告包名和版本。",
+      "agentDefinitionId": "researcher",
+      "tools": ["fs.read"],
+      "acceptanceCriteria": ["read:packages/core/package.json", "evidence:@joymind/core"],
+      "budget": { "maxSteps": 3, "maxToolCalls": 1, "maxTokens": 12000, "maxWallTimeSeconds": 90 }
+    },
+    {
+      "id": "verify",
+      "title": "核对工具包依赖",
+      "objective": "阅读 packages/tools/package.json 并核对是否声明了输入报告中提到的核心依赖。",
+      "agentDefinitionId": "verifier",
+      "tools": ["fs.read"],
+      "dependsOn": ["inspect"],
+      "inputsFrom": ["inspect"],
+      "acceptanceCriteria": ["read:packages/tools/package.json", "evidence:@joymind/core"],
+      "budget": { "maxSteps": 3, "maxToolCalls": 1, "maxTokens": 12000, "maxWallTimeSeconds": 90 }
+    }
+  ]
+}

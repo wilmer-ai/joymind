@@ -1,7 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { ContextManager } from './context.js';
+import {
+  childAgent,
+  compilePlan,
+  graphEvents,
+  planSchema,
+  supervisorAgent,
+  supervisorSchema,
+  zero,
+  type GraphState,
+  type SuperviseRequest,
+} from './graph.js';
+import { aggregate, childGoal, schedule, type ChildLink } from './scheduler.js';
+import { ContextManager, estimateTokens } from './context.js';
 import { JoymindError, normalizeError } from './errors.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { redact } from './privacy.js';
@@ -110,7 +122,42 @@ export class DefaultAgentRuntime implements AgentRuntime {
     this.options.providers[id] = provider;
   }
 
+  private readonly slots = new Map<string, { provider: string; limit: number }>();
+
+  async supervise(request: SuperviseRequest) {
+    const { workspacePath, goal, model, budget, plan, ...control } = supervisorSchema.parse(request);
+    if (!isDeepStrictEqual(this.sanitize({ model, plan, control }), { model, plan, control }))
+      throw Error('Remove credentials from supervisor configuration and task descriptions');
+    const agent = supervisorAgent();
+    agent.spec.tools.allow = [...control.tools];
+    agent.spec.model = model;
+    agent.spec.budget = budget;
+    const graph = plan ? compilePlan(plan, control, budget) : { tasks: [], control, planning: zero() };
+    const reference = plan ? '' : 'Hard limits for the plan (include all attempts): ' + JSON.stringify({ budget, ...control }) + '\n';
+    return this.begin({ workspacePath, goal, agent, reference }, undefined, graph);
+  }
+
+  async graph(id: string) {
+    const store = this.options.store;
+    const { rootRunId } = await this.get(id);
+    const state = store.graph(rootRunId);
+    if (!state) throw Error('Expected a supervisor run');
+    const runs = store.tree(rootRunId);
+    const root = runs.find((r) => r.id === rootRunId)!;
+    if (state.tasks.length) {
+      const totals = aggregate(root, state, runs);
+      for (const run of runs) run.usage = totals.get(run.id)!;
+    }
+    return { root, runs, ...state };
+  }
+
   async start(request: StartRunRequest): Promise<RunSnapshot> {
+    if (request.parentRunId !== undefined || request.taskId !== undefined || request.agent.spec.runtime.mode !== 'single')
+      throw Error('Use supervise to create a managed task graph');
+    return this.begin(request);
+  }
+
+  private async begin(request: StartRunRequest, link?: ChildLink, graph?: GraphState): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
     restrictPlanning(agent);
     const extras = agent.metadata.id === 'coding-assistant' ? [...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])] : [];
@@ -119,7 +166,8 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
     const extensionProvider = this.options.extensions?.provider(agent.spec.model.provider);
-    const provider = extensionProvider ?? this.options.providers[agent.spec.model.provider];
+    const provider =
+      (link && this.active.get(link.root.id)?.provider) ?? extensionProvider ?? this.options.providers[agent.spec.model.provider];
     if (!provider)
       throw new JoymindError({ code: 'configuration_error', message: `Unknown provider: ${agent.spec.model.provider}`, retryable: false });
     const store = this.options.store;
@@ -133,15 +181,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
       throw new JoymindError({ code: 'configuration_error', message: 'Session belongs to a different workspace', retryable: false });
     const title = goal.slice(0, 80);
     const sessionId = existing?.id ?? (store.startOwnedRun ? randomUUID() : (await store.createSession(workspace.id, title)).id);
-    const history = existing ? await this.sessionSummary(existing.id) : '';
+    const history = existing && !link ? await this.sessionSummary(existing.id) : '';
     const now = new Date().toISOString();
-    const id = randomUUID();
+    const id = link?.task.runId ?? randomUUID();
     const run: RunSnapshot = {
       id,
       sessionId,
       workspaceId: workspace.id,
-      rootRunId: request.parentRunId ?? id,
-      ...(request.parentRunId ? { parentRunId: request.parentRunId } : {}),
+      rootRunId: link?.root.id ?? id,
+      ...(link ? { parentRunId: link.parent.id } : {}),
       agentDefinitionId: agent.metadata.id,
       mode: agent.spec.runtime.mode,
       permissionMode: agent.spec.permissions.mode,
@@ -158,6 +206,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
       { type: 'run.started', actor: 'system', payload: { goal, agent } },
       { type: 'message.user', actor: 'user', payload: { content: goal, ...(reference ? { reference } : {}) } },
     ];
+    if (graph) initial.push(...graphEvents(graph));
+    if (link)
+      initial.push({
+        type: 'subagent.assigned',
+        actor: 'system',
+        causationId: link.parent.id,
+        payload: { taskId: link.task.spec.id, parentId: link.parent.id, rootId: link.root.id, inputs: link.inputs },
+      });
     if (extras.length)
       initial.push({
         type: 'tools.snapshot',
@@ -175,9 +231,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
       await store.createRun(run, true);
       await this.commit(id, { status: 'running', startedAt: now }, initial);
     }
+    if (link?.task.group) return this.get(id);
     this.active.set(id, {
       tools,
-      ...(extensionProvider || agent.spec.model.provider === 'ollama' ? { provider } : {}),
+      ...(link || graph || extensionProvider || agent.spec.model.provider === 'ollama' ? { provider } : {}),
       agent,
       decisions: [],
       messages: [
@@ -234,6 +291,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async sessionSummary(id: string) {
     const store = this.options.store;
     const runs = (await store.listSessionRuns?.(id)) ?? (await store.listRuns()).filter((r) => r.sessionId === id);
+    if (runs.some((r) => r.mode !== 'single')) throw Error('Supervisor sessions are isolated. Start a new session.');
     if (runs.some((r) => !isTerminal(r.status) && r.status !== 'interrupted')) throw new Error('Session still active');
     const notes: string[] = [];
     for (const run of runs
@@ -309,8 +367,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
     for (const run of runs) {
       if (run.status === 'completed') report.completed++;
       if (['failed', 'interrupted'].includes(run.status)) report.abnormal++;
-      for (const key of ['steps', 'toolCalls', 'inputTokens', 'outputTokens'] as const) usage[key] += run.usage[key];
-      usage.usageUnknown ||= !!run.usage.usageUnknown;
+      // Descendant usage is already included in supervisor snapshots.
+      let direct = run.usage;
+      if (!id && run.mode === 'supervisor') {
+        const graph = this.options.store.graph(run.id);
+        direct = run.parentRunId ? zero() : graph?.tasks.length ? graph.planning : run.usage;
+      }
+      for (const key of ['steps', 'toolCalls', 'inputTokens', 'outputTokens'] as const) usage[key] += direct[key];
+      usage.usageUnknown ||= !!direct.usageUnknown;
       let cursor = 0;
       while (true) {
         const page = await this.options.store.listEvents(run.id, cursor, 200);
@@ -344,6 +408,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
       if (await this.options.store.hasCommand(runId, command.commandId)) return this.get(runId);
       const run = await this.get(runId);
       const active = this.active.get(runId);
+      if (
+        run.mode !== 'single' &&
+        ((run.parentRunId && run.mode === 'supervisor') ||
+          (command.type !== 'cancel' && !(run.mode === 'supervisor' && command.type === 'resume' && run.status === 'interrupted')))
+      )
+        throw Error('Control this task graph via its root run');
       if (!active && run.status !== 'interrupted' && !isTerminal(run.status) && this.options.store.forward) {
         await this.options.store.forward(runId, command);
         return this.get(runId);
@@ -380,7 +450,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
             }
             break;
           }
-          await this.commit(runId, { status: 'running' }, [{ type: 'run.resumed', actor: 'user', payload: {} }], command);
+          await this.commit(
+            runId,
+            { status: 'running', error: undefined },
+            [{ type: 'run.resumed', actor: 'user', payload: {} }],
+            command,
+          );
           active?.wake();
           if (restored) {
             this.restoreAndLaunch(runId, restored);
@@ -390,6 +465,29 @@ export class DefaultAgentRuntime implements AgentRuntime {
         }
         case 'cancel':
           if (!isTerminal(run.status)) {
+            if (run.mode === 'supervisor') {
+              if (!active) {
+                const restored = await this.prepareRestore(runId);
+                const store = this.options.store;
+                if (store.claim && !store.claim(runId, run.version)) throw Error('Another executor owns this run');
+                await this.commit(runId, { status: 'running', error: undefined }, [
+                  { type: 'run.resumed', actor: 'system', payload: {} },
+                ]);
+                this.restoreAndLaunch(runId, restored, false);
+              }
+              const owner = this.active.get(runId)!;
+              await this.commit(
+                runId,
+                {},
+                [{ type: 'run.cancel_requested', actor: 'user', payload: { commandId: command.commandId } }],
+                command,
+              );
+              owner.abort.abort(
+                new JoymindError({ code: 'cancelled', message: command.reason ?? 'Cancelled by user', retryable: false }),
+              );
+              if (!owner.executing) this.launchFromActive(runId);
+              break;
+            }
             await this.commit(
               runId,
               { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: command.reason ?? 'Cancelled by user' },
@@ -479,13 +577,18 @@ export class DefaultAgentRuntime implements AgentRuntime {
     });
   }
 
-  async recoverInterrupted(): Promise<RunSnapshot[]> {
-    const runs = await this.options.store.listRuns(Number.MAX_SAFE_INTEGER);
+  async recoverInterrupted(rootId?: string): Promise<RunSnapshot[]> {
+    const runs = rootId ? this.options.store.tree(rootId) : await this.options.store.listRuns(Number.MAX_SAFE_INTEGER);
     const recovered: RunSnapshot[] = [];
     for (const run of runs.filter((candidate) =>
       ['queued', 'running', 'waiting_for_approval', 'waiting_for_input', 'paused'].includes(candidate.status),
     )) {
-      if (this.active.has(run.id) || (this.options.store.claim && !this.options.store.claim(run.id, run.version))) continue;
+      if (
+        this.active.has(run.id) ||
+        (run.parentRunId && this.active.has(run.rootRunId)) ||
+        (this.options.store.claim && !this.options.store.claim(run.id, run.version))
+      )
+        continue;
       const toolEvents = await this.recoveryEvents(run.id);
       const finished = new Set(
         toolEvents
@@ -521,6 +624,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         run.id,
         {
           status: 'interrupted',
+          ...(run.mode === 'subagent' ? { usage: { ...run.usage, usageUnknown: true } } : {}),
           ...(run.permissionMode === 'autonomous' ? { permissionMode: 'ask' } : {}),
           error: {
             code: 'interrupted',
@@ -618,7 +722,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     return { agent, messages };
   }
 
-  private restoreAndLaunch(runId: string, restored: RestoredRun): void {
+  private restoreAndLaunch(runId: string, restored: RestoredRun, launch = true): void {
     this.active.set(runId, {
       tools: this.tools,
       agent: restored.agent,
@@ -637,7 +741,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       wake: () => undefined,
       executing: false,
     });
-    if (!restored.question) this.launch(runId, restored.agent);
+    if (launch && !restored.question) this.launch(runId, restored.agent);
   }
 
   private watch(run: RunSnapshot) {
@@ -663,6 +767,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         const error = new JoymindError({ code: 'budget_exceeded', message: 'Wall time budget exhausted', retryable: false });
         active.abort.abort(error);
         active.wake();
+        if (run.mode === 'supervisor' && active.executing) return;
         void this.fail(id, error).finally(() => {
           if (!active.executing) this.clear(id);
         });
@@ -676,6 +781,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (!active) return;
     clearInterval(active.poll);
     clearTimeout(active.timer);
+    this.slots.delete(id);
     this.active.delete(id);
     this.options.store.release?.(id);
   }
@@ -693,6 +799,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const run = await this.get(id);
     if (isTerminal(run.status) || run.status === 'interrupted') return;
     const events: NewRunEvent[] = [];
+    if (run.mode === 'supervisor') {
+      if (error.code === 'cancelled') {
+        await this.commit(id, { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: error.message }, [
+          { type: 'run.cancelled', actor: 'system', payload: { reason: error.message, settling: true } },
+        ]);
+        return;
+      }
+      events.push({ type: 'supervisor.intervention', actor: 'system', payload: { error } });
+    }
     if (error.code === 'budget_exceeded') events.push({ type: 'budget.exceeded', actor: 'system', payload: { error, usage: run.usage } });
     events.push({ type: 'run.failed', actor: 'system', payload: { error } });
     await this.commit(id, { status: 'failed', finishedAt: new Date().toISOString(), finishReason: error.message, error }, events);
@@ -727,9 +842,83 @@ export class DefaultAgentRuntime implements AgentRuntime {
       });
   }
 
+  private acquire(id: string, provider: string, graph: GraphState) {
+    const peers = [...this.slots.values()].filter((p) => p.provider === provider);
+    const limit = graph.control.limits.providerConcurrency;
+    if (peers.length >= Math.min(limit, ...peers.map((p) => p.limit))) return false;
+    this.slots.set(id, { provider, limit });
+    return true;
+  }
+
+  private async dispatch(root: RunSnapshot, active: ActiveRun, graph: GraphState) {
+    const store = this.options.store;
+    const workspace = await store.getWorkspace(root.workspaceId);
+    const alive = () => this.active.get(root.id) === active;
+    await schedule(
+      {
+        store,
+        alive,
+        signal: active.abort.signal,
+        protect: (value) => this.sanitize(value),
+        commit: (id, patch, events) => this.commit(id, patch, events),
+        acquire: (id) => this.acquire(id, active.agent.spec.model.provider, graph),
+        release: (id) => this.slots.delete(id),
+        spawn: async (link) => {
+          if (!alive()) throw Error('Executor stopped');
+          await this.begin(
+            {
+              workspaceId: root.workspaceId,
+              workspacePath: workspace.rootPath,
+              sessionId: root.sessionId,
+              agent: childAgent(link.task, active.agent),
+              goal: childGoal(link.task),
+              reference: link.reference,
+            },
+            link,
+          );
+        },
+        cancel: async (id) => {
+          await this.command(id, { type: 'cancel', commandId: randomUUID(), reason: 'Supervisor stopped' });
+          while (alive() && (this.active.has(id) || store.settling?.(id))) await sleep(10);
+        },
+      },
+      root,
+      graph,
+    );
+  }
+
   private async execute(runId: string, agent: StartRunRequest['agent']): Promise<void> {
     const active = this.active.get(runId);
     if (!active) return;
+    const graph = agent.spec.runtime.mode === 'supervisor' ? this.options.store.graph(runId) : undefined;
+    if (agent.spec.runtime.mode === 'supervisor') {
+      if (!graph) throw Error('Missing task graph');
+      const run = await this.get(runId);
+      if (run.version > 1 && (await this.options.store.listEvents(run.id)).some((e) => e.type === 'run.cancel_requested'))
+        active.abort.abort(new JoymindError({ code: 'cancelled', message: 'Restored cancellation', retryable: false }));
+      if (graph.tasks.length) {
+        // Recheck the persisted plan and effective grants before dispatch.
+        const rebuilt = compilePlan({ version: 1, tasks: graph.tasks.map((t) => t.spec) }, graph.control, run.budget, graph.planning);
+        for (const [index, task] of graph.tasks.entries()) {
+          const checked = rebuilt.tasks[index]!;
+          if (
+            !isDeepStrictEqual(checked.spec, task.spec) ||
+            checked.group !== task.group ||
+            checked.depth !== task.depth ||
+            !isDeepStrictEqual(checked.tools, task.tools)
+          )
+            throw Error('Invalid stored task graph');
+        }
+        return this.dispatch(run, active, graph);
+      }
+      active.abort.signal.throwIfAborted();
+      if ((await this.options.store.listEvents(runId)).some((e) => e.type === 'model.requested'))
+        throw Error('Planning was interrupted. Review before generating a new plan.');
+      while (!this.acquire(runId, agent.spec.model.provider, graph)) {
+        await sleep(25);
+        active.abort.signal.throwIfAborted();
+      }
+    }
     const provider = active.provider ?? this.options.providers[agent.spec.model.provider];
     if (!provider) throw new JoymindError({ code: 'configuration_error', message: 'Provider unavailable', retryable: false });
     while (true) {
@@ -751,23 +940,26 @@ export class DefaultAgentRuntime implements AgentRuntime {
       }
       this.checkBudget(run, 'model');
       const capabilities = await provider.capabilities(agent.spec.model.model);
-      if (!capabilities.toolCalling)
+      if (!graph && !capabilities.toolCalling)
         throw new JoymindError({
           code: 'configuration_error',
           message: capabilities.limitation ?? 'Selected model does not support tool calling',
           retryable: false,
         });
-      const descriptors = active.tools.list(agent.spec.tools.allow).map((tool) => ({
-        name: tool.name,
-        description: tool.description,
-        inputSchema: agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema,
-      }));
+      const descriptors = graph
+        ? []
+        : active.tools.list(agent.spec.tools.allow).map((tool) => ({
+            name: tool.name,
+            description: tool.description,
+            inputSchema:
+              agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema,
+          }));
       const textParts: string[] = [];
       let usage = run.usage;
       let measured = false;
       let reason = 'stop';
       active.abort.signal.throwIfAborted();
-      const maxOutputTokens = Math.min(
+      let maxOutputTokens = Math.min(
         capabilities.maxOutputTokens ?? Math.min(4096, Math.floor((capabilities.maxContextTokens ?? 32000) / 4)),
         run.budget.maxTokens - usage.inputTokens - usage.outputTokens,
       );
@@ -784,6 +976,17 @@ export class DefaultAgentRuntime implements AgentRuntime {
         { ...capabilities, maxOutputTokens },
         Math.ceil(Buffer.byteLength(JSON.stringify(descriptors)) / 2),
       );
+      const estimatedInput =
+        run.mode === 'single' ? 0 : estimateTokens(messages) + Math.ceil(Buffer.byteLength(JSON.stringify(descriptors)) / 2);
+      if (estimatedInput) {
+        let ceiling = run.budget.maxTokens;
+        const price = graph?.control.pricing;
+        if (price)
+          ceiling = Math.min(ceiling, Math.floor((price.maxCostUsd * 1e6) / Math.max(price.inputPerMillion, price.outputPerMillion)));
+        maxOutputTokens = Math.min(maxOutputTokens, ceiling - usage.inputTokens - usage.outputTokens - estimatedInput);
+        if (maxOutputTokens <= 0)
+          throw new JoymindError({ code: 'budget_exceeded', message: 'Insufficient context budget', retryable: false });
+      }
       await this.commit(runId, {}, [
         {
           type: 'model.requested',
@@ -797,6 +1000,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         active.abort.signal.throwIfAborted();
         await this.commit(runId, {}, [{ type: 'model.retry', actor: 'system', correlationId, payload: { attempt, cause } }]);
       };
+      let bytes = 0;
       let line = '';
       const flush = async (final = false) => {
         // Keep incomplete credentials together, while streaming ordinary text.
@@ -828,6 +1032,8 @@ export class DefaultAgentRuntime implements AgentRuntime {
           if (event.type === 'done') reason = event.reason;
           if (event.type === 'usage') measured = true;
           if (event.type === 'text_delta') {
+            bytes += Buffer.byteLength(event.text);
+            if (estimatedInput && bytes > 1048576) throw Error('Response exceeds graph limit');
             textParts.push(event.text);
             line += event.text;
             await flush();
@@ -843,8 +1049,22 @@ export class DefaultAgentRuntime implements AgentRuntime {
           if (event.type === 'usage')
             usage = { ...usage, inputTokens: usage.inputTokens + event.inputTokens, outputTokens: usage.outputTokens + event.outputTokens };
         }
+        if (estimatedInput) active.abort.signal.throwIfAborted();
         await flush(true);
       } catch (error) {
+        if (estimatedInput) {
+          usage = {
+            ...usage,
+            steps: usage.steps + 1,
+            ...(!measured
+              ? {
+                  inputTokens: usage.inputTokens + estimatedInput,
+                  outputTokens: usage.outputTokens + Math.ceil(bytes / 2),
+                  usageUnknown: true,
+                }
+              : {}),
+          };
+        }
         if (this.active.has(runId))
           await this.commit(runId, { usage }, [
             {
@@ -866,6 +1086,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const text = this.sanitize(textParts.join(''));
       const calls = [...active.pendingCalls];
       active.messages.push({ role: 'assistant', content: text, ...(calls.length ? { toolCalls: calls } : {}) });
+      if (!measured && estimatedInput) {
+        usage = {
+          ...usage,
+          inputTokens: usage.inputTokens + estimatedInput,
+          outputTokens: usage.outputTokens + estimateTokens(active.messages.slice(-1)),
+        };
+      }
       usage = { ...usage, steps: usage.steps + 1, ...(!measured ? { usageUnknown: true } : {}) };
       await this.commit(runId, { usage }, [
         {
@@ -891,6 +1118,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
         (!calls.length && ['tool_calls', 'tool_use'].includes(reason))
       )
         throw new JoymindError({ code: 'invalid_stream', message: 'Unexpected model stop reason: ' + reason, retryable: false });
+      if (graph) {
+        active.abort.signal.throwIfAborted();
+        this.slots.delete(runId);
+        if (calls.length) throw Error('Planning cannot execute tools');
+        const compiled = compilePlan(planSchema.parse(JSON.parse(text)), graph.control, run.budget, usage);
+        await this.commit(runId, {}, graphEvents(compiled));
+        return this.dispatch(run, active, compiled);
+      }
       if (calls.length === 0) {
         const question = agent.metadata.id === 'planner' && /^\s*ASK[:：]\s*(.+)/is.exec(text)?.[1]?.trim();
         if (question) {
@@ -950,6 +1185,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const definition = active.tools.get(call.name);
       if (
         !agent.spec.tools.allow.includes(call.name) ||
+        (run.mode === 'subagent' && definition.risk !== 'read') ||
         ['network', 'external'].includes(definition.risk) ||
         definition.capabilities.some((c) => /^(network|external)(:|$)/.test(c))
       ) {

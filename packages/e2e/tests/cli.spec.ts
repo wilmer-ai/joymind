@@ -118,3 +118,109 @@ test('CLI validates profiles, budgets and strict JSON output', async () => {
   const report = await execute(['--db', join(dir, 'db'), '--json', 'report']);
   expect(JSON.parse(report.stdout)).toMatchObject({ runs: 1, successRate: 1 });
 });
+
+test('CLI supervises a read-only graph and reopens its audit trail by child ID', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'joymind-graph-'));
+  const db = join(dir, 'runs.db');
+  const script = join(dir, 'provider.json');
+  const plan = join(dir, 'plan.json');
+  await writeFile(join(dir, 'input.txt'), 'ticket-314');
+  await writeFile(
+    script,
+    JSON.stringify([
+      [{ type: 'tool_call', call: { id: 'r', name: 'fs.read', arguments: { path: 'input.txt' } } }],
+      [{ type: 'text_delta', text: 'found ticket-314' }],
+      [{ type: 'text_delta', text: 'verified' }],
+    ]),
+  );
+  const budget = { maxSteps: 3, maxToolCalls: 1, maxTokens: 10000, maxWallTimeSeconds: 60 };
+  await writeFile(
+    plan,
+    JSON.stringify({
+      version: 1,
+      tasks: [
+        {
+          id: 'a',
+          title: 'Review',
+          objective: 'Read input.txt',
+          budget,
+          acceptanceCriteria: ['read:input.txt', 'evidence:ticket-314'],
+        },
+        {
+          id: 'b',
+          title: 'Check',
+          objective: 'Check supplied report',
+          budget,
+          dependsOn: ['a'],
+          inputsFrom: ['a'],
+          acceptanceCriteria: ['contains:verified'],
+        },
+      ],
+    }),
+  );
+  const result = await execute(['supervise', 'inspect', '--workspace', dir, '--plan', plan, '--db', db, '--json'], {
+    JOYMIND_SCRIPT: script,
+  });
+  expect(result.code, result.stdout + result.stderr).toBe(0);
+  const view = JSON.parse(result.stdout);
+  expect(view.root.usage).toMatchObject({ steps: 3, toolCalls: 1 });
+  const child = view.tasks[1].runId;
+  const reopened = await execute(['runs', 'graph', child, '--db', db, '--json']);
+  expect(JSON.parse(reopened.stdout)).toEqual(view);
+  expect((await execute(['runs', 'resume-graph', child, '--db', db, '--json'])).code).toBe(3);
+});
+
+test('CLI resumes a crashed executor without replaying an uncertain request', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'joymind-crash-'));
+  const db = join(dir, 'runs.db'),
+    script = join(dir, 'provider.json'),
+    plan = join(dir, 'plan.json'),
+    config = join(dir, 'config.json');
+  const budget = { maxSteps: 2, maxToolCalls: 1, maxTokens: 8000, maxWallTimeSeconds: 120 };
+  await writeFile(config, JSON.stringify({ limits: { maxParallelRuns: 1 } }));
+  await writeFile(
+    plan,
+    JSON.stringify({
+      version: 1,
+      tasks: ['a', 'b', 'c'].map((id) => ({
+        id,
+        title: id,
+        objective: 'inspect ' + id,
+        budget,
+        acceptanceCriteria: ['contains:done-' + id],
+      })),
+    }),
+  );
+  await writeFile(script, JSON.stringify([[{ type: 'text_delta', text: 'done-a' }], [{ type: 'delay', delayMs: 90000 }]]));
+  const args = ['--db', db, '--json'];
+  const env = { JOYMIND_SCRIPT: script };
+  const child = spawn(
+    process.execPath,
+    [cli, 'supervise', 'test', '--workspace', dir, '--plan', plan, '--config', config, '--db', db],
+    { env: { ...process.env, ...env } },
+  );
+  const exit = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  let progress = '';
+  let root: string;
+  child.stderr.on('data', (chunk: Buffer) => {
+    progress += chunk.toString();
+  });
+  try {
+    await expect.poll(() => progress, { timeout: 10000 }).toContain('b task.running');
+    root = /Supervisor ([0-9a-f-]+)/.exec(progress)![1]!;
+    const before = JSON.parse((await execute(['runs', 'graph', root, ...args])).stdout);
+    const events = await execute(['runs', 'events', before.tasks[1].runId, ...args]);
+    expect(events.stdout).toContain('model.requested');
+  } finally {
+    child.kill('SIGKILL');
+    await exit;
+  }
+  await writeFile(script, JSON.stringify([[{ type: 'text_delta', text: 'done-c' }]]));
+  const result = await execute(['runs', 'resume-graph', root, ...args], env);
+  expect(result.code, result.stderr).toBe(1);
+  const view = JSON.parse(result.stdout) as {root:{status:string};runs:unknown[];tasks:{status:string;reason?:string}[]};
+  expect(view.runs).toHaveLength(4);
+  expect(view.tasks.map((t: { status: string }) => t.status)).toEqual(['succeeded', 'failed', 'succeeded']);
+  expect(view.root.status).toBe('failed');
+  expect(view.tasks[1]?.reason).toBe('interrupted');
+});

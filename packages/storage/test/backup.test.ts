@@ -72,7 +72,9 @@ it('migrates v4 managed outputs, validates their bytes and refuses replacement',
   const artifact = await store.saveOutput(id, 'test', '历史记录');
   await store.close();
   const db = new Database(file);
-  db.exec('DROP INDEX idx_runs_created; DROP INDEX idx_runs_workspace_created; DROP TABLE library; DELETE FROM schema_migrations WHERE version>=5');
+  db.exec(
+    'DROP INDEX idx_runs_created; DROP INDEX idx_runs_workspace_created; DROP TABLE tasks; DROP INDEX idx_runs_root; DROP TABLE library; DELETE FROM schema_migrations WHERE version>=5',
+  );
   db.close();
   const migrated = new SqliteRunStore(file);
   expect(migrated.readOutput(artifact.id).text).toBe('历史记录');
@@ -112,7 +114,7 @@ it('upgrades a v5 database, snapshots workspace state and keeps event order', as
   const events = await original.listEvents(id);
   await original.close();
   const v5 = new Database(file);
-  v5.exec('DROP TABLE library; DELETE FROM schema_migrations WHERE version=6');
+  v5.exec('DROP TABLE tasks; DROP INDEX idx_runs_root; DROP TABLE library; DELETE FROM schema_migrations WHERE version>=6');
   v5.close();
   const upgraded = new SqliteRunStore(file);
   try {
@@ -120,7 +122,7 @@ it('upgrades a v5 database, snapshots workspace state and keeps event order', as
     expect(upgraded.library('memory', dir)).toEqual([]);
     upgraded.saveLibrary('memory', dir, 'notes', null, 'notes', Date.now() + 10000);
     const dest = join(dir, 'copy.db');
-    expect(restoreDatabase(backupDatabase(file), dest).version).toBe(6);
+    expect(restoreDatabase(backupDatabase(file), dest).version).toBe(7);
     const restored = new SqliteRunStore(dest);
     try {
       expect(restored.library('memory', dir)).toEqual(upgraded.library('memory', dir));
@@ -128,6 +130,24 @@ it('upgrades a v5 database, snapshots workspace state and keeps event order', as
     } finally {
       await restored.close();
     }
+  } finally {
+    await upgraded.close();
+  }
+});
+
+it('migrates an existing v6 workspace into an empty graph projection and retains library entries', async () => {
+  const original = new SqliteRunStore(file);
+  original.saveLibrary('memory', dir, 'notes', null, 'kept', Date.now() + 60000);
+  await original.close();
+  const v6 = new Database(file);
+  v6.exec('DROP TABLE tasks; DROP INDEX idx_runs_root; DELETE FROM schema_migrations WHERE version=7');
+  v6.close();
+  const upgraded = new SqliteRunStore(file);
+  try {
+    expect(restoreDatabase(upgraded.migrationBackup!, join(dir, 'v6.db')).version).toBe(6);
+    expect(upgraded.library('memory', dir)).toHaveLength(1);
+    expect(upgraded.graph(id)).toBeUndefined();
+    expect(upgraded.tree(id).map((r) => r.id)).toEqual([id]);
   } finally {
     await upgraded.close();
   }

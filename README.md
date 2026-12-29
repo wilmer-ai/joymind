@@ -66,6 +66,19 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 3. 在目标中填写例如「检查 {{file}} 的拼写」，保存为模板。再次使用时填写参数，应用到草稿并确认预算和权限。默认回到询问模式，不保存自主委托。
 4. 输入不含查询参数的公开 HTTPS 网址，或留空并选择本地 HTML。可勾选展开折叠内容，通过标签、`#id` 或 `.class` 选择正文，输入预期文本。仅在验证通过且手动勾选后把预览发给模型。页面脚本和外部资源不加载。
 
+### 只读子任务试验
+
+在仓库根目录执行 `pnpm build` 后，可用以下命令离线核对两个包的依赖。示例读取真实文件，模型回复来自[固定脚本](./examples/supervisor/script.json)。在 PowerShell 中先用 `$env:JOYMIND_SCRIPT = "examples/supervisor/script.json"` 设置变量，再执行 `node` 命令。
+
+```bash
+JOYMIND_SCRIPT=examples/supervisor/script.json node packages/cli/dist/index.js supervise "核对工具包依赖" --plan examples/supervisor/plan.json --workspace . --json
+node packages/cli/dist/index.js runs graph "<根或子 Run ID>" --json
+node packages/cli/dist/index.js runs resume-graph "<中断的根 Run ID>"
+pnpm eval:readonly
+```
+
+`--plan` 和 `--generate` 二选一。使用真实模型时通过 `--provider` 和 `--model` 明确选择，规划及子请求均可能产生费用。`--config` 可单独限制预算、并发、可读工具和产物。重启后需提供同一模型配置，结果未知的请求不会自动重发。参见[任务协议与验收](./SPEC.md#164-taskgraph)。桌面任务树和并行写入尚未开放。
+
 ### 诊断与恢复
 
 选中任务后在「设置 → 工作区与扩展」导出统计、事件时间线和选定产物的统计信息。也可使用 `joymind diagnose <run-id> <new-file> --events --artifacts <id>`。完整快照含私有内容，请勿作为诊断包分享。使用 `joymind backup <db>` 与 `joymind restore <folder> <new-db>`，或在同一设置页恢复至新路径。核对恢复结果后再通过 `JOYMIND_DB` 指向新库并重启。

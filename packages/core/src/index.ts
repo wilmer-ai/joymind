@@ -9,3 +9,4 @@ export * from './permissions.js';
 export * from './tool-runtime.js';
 export * from './runtime.js';
 export * from './library.js';
+export * from './graph.js';

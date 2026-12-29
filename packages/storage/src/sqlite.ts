@@ -6,6 +6,8 @@ import { inspectDatabase, snapshot, schemaVersion } from './backup.js';
 import { JoymindError } from '@joymind/core';
 import type {
   Approval,
+  GraphState,
+  Task,
   Artifact,
   HistoryTarget,
   HistoryPreview,
@@ -247,6 +249,16 @@ const migrations: Migration[] = [
       content TEXT NOT NULL, expires INTEGER, PRIMARY KEY(category,scope,id)
     );
     CREATE INDEX idx_library_expiry ON library(expires) WHERE expires IS NOT NULL;`,
+  },
+  {
+    version: 7,
+    sql: `CREATE TABLE tasks(
+     root_id TEXT NOT NULL REFERENCES runs(id) ON DELETE CASCADE,
+     id TEXT NOT NULL, status TEXT NOT NULL, body TEXT NOT NULL,
+     PRIMARY KEY(root_id,id)
+   );
+   CREATE INDEX idx_runs_root ON runs(root_run_id);
+   CREATE INDEX idx_tasks_state ON tasks(root_id,status);`,
   },
 ];
 
@@ -547,7 +559,11 @@ export class SqliteRunStore implements RunStore {
             this.db.prepare('SELECT 1 FROM owners WHERE run_id=?').get(id)
           )
             throw new Error('Run is active');
-          const children = this.db.prepare('SELECT id FROM runs WHERE parent_run_id=? OR root_run_id=?').all(id, id) as { id: string }[];
+          if (row.parent_run_id && !preview.runs.includes(row.root_run_id))
+            throw Error('Delete the supervisor session to preserve the audit chain');
+          const children = this.db.prepare('SELECT id FROM runs WHERE parent_run_id=? OR root_run_id=?').all(id, id) as {
+            id: string;
+          }[];
           if (children.some((c) => !preview.runs.includes(c.id))) throw new Error('Other runs depend on this history');
         }
         if (target.kind === 'session') this.db.prepare('DELETE FROM sessions WHERE id=?').run(target.id);
@@ -698,7 +714,17 @@ export class SqliteRunStore implements RunStore {
     if (session.workspace_id !== run.workspaceId) {
       conflict('Run workspace does not match its session', { runId: run.id, sessionId: run.sessionId });
     }
-    if (run.parentRunId !== undefined) this.requireRun(run.parentRunId);
+    if (run.parentRunId !== undefined) {
+      const parent = this.requireRun(run.parentRunId);
+      if (
+        parent.root_run_id !== run.rootRunId ||
+        parent.workspace_id !== run.workspaceId ||
+        parent.session_id !== run.sessionId ||
+        parent.status !== 'running' ||
+        parent.mode !== 'supervisor'
+      )
+        throw Error('Invalid parent run');
+    } else if (run.rootRunId !== run.id) throw Error('Missing parent');
     if (run.rootRunId !== run.id) this.requireRun(run.rootRunId);
     this.asConflict(
       () =>
@@ -740,6 +766,18 @@ export class SqliteRunStore implements RunStore {
           .immediate(),
       `Could not create run: ${run.id}`,
     );
+  }
+
+  tree(rootId: string) {
+    return (this.db.prepare('SELECT * FROM runs WHERE root_run_id=? ORDER BY created_at,id').all(rootId) as RunRow[]).map(toRun);
+  }
+  graph(rootId: string): GraphState | undefined {
+    const row = this.db
+      .prepare("SELECT payload_json FROM run_events WHERE run_id=? AND type='supervisor.plan' ORDER BY seq DESC LIMIT 1")
+      .get(rootId) as { payload_json: string } | undefined;
+    if (!row) return;
+    const tasks = this.db.prepare('SELECT body FROM tasks WHERE root_id=? ORDER BY rowid').all(rootId) as { body: string }[];
+    return { ...decodeJson<Omit<GraphState, 'tasks'>>(row.payload_json), tasks: tasks.map((t) => decodeJson<Task>(t.body)) };
   }
 
   async getRun(id: string): Promise<RunSnapshot> {
@@ -863,6 +901,17 @@ export class SqliteRunStore implements RunStore {
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       `);
             for (const event of committed) {
+              if (event.type.startsWith('task.')) {
+                const { task } = event.payload as { task: Task };
+                if (updated.mode !== 'supervisor' || updated.rootRunId !== runId || event.type !== 'task.' + task.status)
+                  throw Error('Invalid task transition');
+                this.db
+                  .prepare(
+                    `INSERT INTO tasks(root_id,id,status,body) VALUES(?,?,?,?)
+                  ON CONFLICT(root_id,id) DO UPDATE SET status=excluded.status,body=excluded.body`,
+                  )
+                  .run(runId, task.spec.id, task.status, encodeJson(task));
+              }
               insert.run(
                 event.id,
                 event.runId,

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { realpath } from 'node:fs/promises';
+import { realpath, readFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { createInterface } from 'node:readline/promises';
 import { stderr, stdin, stdout } from 'node:process';
@@ -7,6 +7,8 @@ import { resolve } from 'node:path';
 import { Command, Option, CommanderError } from 'commander';
 import {
   budgetSchema,
+  controlSchema,
+  planSchema,
   selectAgent,
   redactText,
   normalizeError,
@@ -217,7 +219,78 @@ program
     },
   );
 
+async function watchGraph(runtime: Awaited<ReturnType<typeof createJoymindRuntime>>['runtime'], id: string) {
+  const interrupt = () => {
+    void runtime.command(id, { commandId: randomUUID(), type: 'cancel', reason: 'SIGINT' }).catch(() => undefined);
+  };
+  process.once('SIGINT', interrupt);
+  try {
+    if (!program.opts<GlobalOptions>().json) stderr.write('Supervisor ' + id + '\n');
+    for await (const event of runtime.events(id)) {
+      if (event.type.startsWith('task.') && !program.opts<GlobalOptions>().json)
+        stderr.write((event.payload as { task: { spec: { id: string } } }).task.spec.id + ' ' + event.type + '\n');
+    }
+    const graph = await runtime.graph(id);
+    print(graph, program.opts<GlobalOptions>().json);
+    if (graph.root.status !== 'completed') process.exitCode = graph.root.status === 'cancelled' ? 2 : 1;
+  } finally {
+    process.off('SIGINT', interrupt);
+  }
+}
+
+program
+  .command('supervise')
+  .description('Run a supervised read-only task graph')
+  .argument('<goal>')
+  .option('--plan <file>', 'Task plan JSON')
+  .option('--generate', 'Ask the selected model to plan once')
+  .option('--config <file>', 'Host limits, budget, read tools, artifact grants and pricing JSON')
+  .option('--workspace <path>', 'Workspace', '.')
+  .option('--provider <id>', messages.providerOption, 'scripted')
+  .option('--model <name>', 'Provider model')
+  .action(
+    async (
+      goal: string,
+      options: { plan?: string; generate?: boolean; config?: string; workspace: string; provider: string; model?: string },
+    ) => {
+      if (Boolean(options.plan) === Boolean(options.generate)) throw Error('Choose exactly one of --plan and --generate');
+      if (options.provider === 'scripted' && !process.env.JOYMIND_SCRIPT) throw Error('Set JOYMIND_SCRIPT or select a model provider');
+      const config = controlSchema
+        .extend({ budget: budgetSchema.prefault({}) })
+        .parse(options.config ? JSON.parse(await readFile(options.config, 'utf8')) : {});
+      const plan = options.plan ? planSchema.parse(JSON.parse(await readFile(options.plan, 'utf8'))) : undefined;
+      const model = { provider: options.provider, model: options.model ?? getProviderDefinition(options.provider).defaultModel };
+      await withRuntime(async ({ runtime }) => {
+        const run = await runtime.supervise({
+          ...config,
+          model,
+          workspacePath: await realpath(options.workspace),
+          goal,
+          ...(plan ? { plan } : {}),
+        });
+        await watchGraph(runtime, run.id);
+      });
+    },
+  );
+
 const runs = program.command('runs').description(messages.runsDescription);
+runs
+  .command('graph')
+  .argument('<id>')
+  .action(async (id: string) =>
+    withRuntime(async ({ runtime }) => print(await runtime.graph(id), program.opts<GlobalOptions>().json)),
+  );
+runs
+  .command('resume-graph')
+  .argument('<rootId>')
+  .action(async (id: string) =>
+    withRuntime(async ({ runtime }) => {
+      if ((await runtime.graph(id)).root.id !== id) throw Error('Expected root ID');
+      await runtime.recoverInterrupted(id);
+      await runtime.command(id, { type: 'resume', commandId: randomUUID() });
+      await watchGraph(runtime, id);
+    }),
+  );
 runs.command('list').action(async () =>
   withRuntime(async ({ runtime }) => {
     print(await runtime.listRuns(), program.opts<GlobalOptions>().json);

@@ -3,7 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync
 import { dirname, join, resolve } from 'node:path';
 import Database from 'better-sqlite3';
 
-export const schemaVersion = 6;
+export const schemaVersion = 7;
 const checksum = (data: Buffer) => createHash('sha256').update(data).digest('hex');
 const fileOptions = { mode: 0o600, flag: 'wx', flush: true };
 
@@ -25,12 +25,14 @@ export function inspectDatabase(db: Database.Database): number {
   if (!versions.length || versions.some((v, i) => v !== i + 1)) throw new Error('Incomplete migration history');
   const version = versions.length;
   const required = ['runs', 'run_events', 'workspaces', 'sessions', 'messages', 'tool_calls', 'approvals', 'artifacts', 'commands'];
+  if (version >= 7) required.push('tasks');
   if (version >= 6) required.push('library');
   if (version >= 4) required.push('owners', 'inbox');
   if (required.some((name) => !tables.has(name))) throw new Error('Incomplete database schema');
   db.prepare(
     'SELECT id,status,version,usage_json,budget_json' + (version >= 3 ? ',permission_mode' : '') + ' FROM runs LIMIT 0',
   ).all();
+  if (version >= 7) db.prepare('SELECT root_id,id,status,body FROM tasks LIMIT 0').all();
   if (version >= 6) db.prepare('SELECT category,scope,id,revision,content,expires FROM library LIMIT 0').all();
   if (db.pragma('quick_check', { simple: true }) !== 'ok' || (db.pragma('foreign_key_check') as unknown[]).length)
     throw new Error('Database integrity check failed');

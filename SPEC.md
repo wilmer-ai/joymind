@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档编号 | JM-SPEC-001 |
 | 文档版本 | 0.5.0-rc.1 |
-| 状态 | M3 本地扩展、记忆与诊断已实现，完整 P0 仍需真实模型证据 |
+| 状态 | M4 只读任务图与离线对照已实现，完整 P0 仍需真实模型证据 |
 | 产品名称 | Joymind |
 | 技术路线 | TypeScript 全栈、React、Electron、SQLite、MCP |
 | 目标形态 | 本地优先的桌面 Agent 工具，同时提供 CLI |
@@ -271,6 +271,8 @@ AgentRuntime 是最核心的深 Module。调用者只需启动 Run、发送控�
 ```ts
 export interface AgentRuntime {
   start(request: StartRunRequest): Promise<RunSnapshot>;
+  supervise(request: SuperviseRequest): Promise<RunSnapshot>;
+  graph(id: string): Promise<GraphState & { root: RunSnapshot; runs: RunSnapshot[] }>;
   command(runId: string, command: RunCommand & { commandId: string }): Promise<RunSnapshot>;
   get(runId: string): Promise<RunSnapshot>;
   events(runId: string, afterSeq?: number): AsyncIterable<RunEvent>;
@@ -293,7 +295,7 @@ export type RunCommand =
 - `command` 必须幂等处理重复 `commandId`；传输层需要附带命令 ID。
 - `events` 支持断线后按 `afterSeq` 重放。
 - Runtime 不得把厂商 SDK 的原始消息类型暴露给 UI。
-- P2 的 `StartRunRequest` 复用本 Interface，通过 `parentRunId`、`taskId` 和 `agentDefinitionId` 创建子 Run，不新增平行运行时。
+- `supervise` 与 `start` 使用同一运行时、模型循环、权限检查和持久化入口。父子关联与任务 ID 由调度器在内部绑定。公开 `start` 拒绝伪造父 Run、任务或特殊执行模式。`graph` 接受树内任一 Run ID。
 
 ### 8.2 ModelProvider
 
@@ -795,6 +797,8 @@ P0 不需要实现 TaskGraph UI、动态 Agent 市场或分布式调度。
 
 ### 16.4 TaskGraph
 
+第八批提供只读 Core 和 CLI 入口，默认仍运行单 Agent。通过 `supervise <goal> --plan <file>` 指定[计划](./examples/supervisor/plan.json)，或用 `--generate` 让选定模型无工具规划一次。两种输入均须符合[严格协议](./packages/core/src/graph.ts) `{version: 1, tasks: TaskSpec[]}`。单独的 `--config` 由调用方提供预算、限制、只读工具、产物授权与定价，计划无权改写。
+
 Task 至少包括：
 
 ```ts
@@ -802,9 +806,13 @@ export interface TaskSpec {
   id: string;
   title: string;
   objective: string;
+  parentId?: string;
   dependsOn: string[];
-  agentDefinitionId?: string;
+  agentDefinitionId: 'reviewer' | 'researcher' | 'verifier';
+  tools?: ('fs.read' | 'fs.search' | 'fs.list')[];
   inputArtifactIds: string[];
+  inputsFrom: string[];
+  alternatives: string[];
   acceptanceCriteria: string[];
   budget: Budget;
 }
@@ -816,6 +824,10 @@ export interface TaskSpec {
 - Scheduler 根据依赖、并发限制、Provider 限流和资源预算调度。
 - 确定性依赖和调度由代码保证，不依赖 Supervisor 自觉遵守。
 
+[调度器](./packages/core/src/scheduler.ts)按同层依赖拓扑排序，同一批可运行任务以 ID 排序。`parentId` 表示分组，组 Run 汇总直接子任务，无模型调用。禁止跨层依赖、缺失节点和父子环。子任务全部结束后才核验组。任一必要任务失败会阻塞下游，独立分支仍可收尾。
+
+每次状态提交在同一事务写入根事件和任务表。派发前保存 Run ID，恢复时用它查找执行记录。`runs resume-graph <根 ID>` 仅接管该树中失去执行者的 Run。没有创建记录的重新排队，已结束的复用结果，中断且结果未知的模型调用保留中断记录并要求核查。恢复不会重新发送该请求。取消根 Run 时先停止派发，取消后代并结算用量，再关闭根。
+
 ### 16.5 层级预算与权限
 
 - 子 Run 的 Token、费用、时间、工具次数和最大深度从父 Run 预算中分配。
@@ -824,7 +836,11 @@ export interface TaskSpec {
 - 根 Run 达到预算上限时，必须停止创建新子 Run，并按策略取消或收尾现有子 Run。
 - 必须设置 `maxDepth`、`maxChildren`、`maxParallelRuns` 和 `maxTotalRuns`，防止递归膨胀。
 
-P2 默认建议值：`maxDepth = 2`、`maxParallelRuns = 3`、`maxChildren = 8`；实际默认值需经评测调整。
+只读试验默认深度 2、每父 8 个直接子 Run、整树 17 个 Run（含根和备选尝试）、每图最多 3 个并行叶任务。同一运行时中使用同一 Provider 的监督任务默认共享 2 个并发名额，受活动任务中较低上限约束。独立进程之间不共享厂商配额。
+
+按层预留每次尝试的步数、工具次数与 Token 上限，根另计规划调用。每个任务显式声明这三项和墙钟秒数，墙钟受所有祖先截止时间约束。分组汇总不会重复计入总账。可选 `pricing` 使用每百万输入和输出 Token 的美元单价，按较高单价预留，按输入与输出分别估算实际用量。发请求前估算上下文并收窄输出上限。缺失用量时标记 `usageUnknown`，厂商回报超支时保留已发生的消耗并停止后续调度。该估算不能替代厂商账单或账户限额。
+
+工具仅取父权限与任务请求的交集，空交集拒绝。继承工作区和模型，使用 Ask，限 `fs.read`、`fs.list`、`fs.search`。子任务不能申请写入、执行命令、调用扩展或继续委派。
 
 ### 16.6 上下文隔离
 
@@ -833,6 +849,8 @@ P2 默认建议值：`maxDepth = 2`、`maxParallelRuns = 3`、`maxChildren = 8`�
 - 子 Agent 返回结构化摘要、Artifact 引用、用量和失败原因。
 - 禁止所有 Agent 无限制读写同一个对话数组。
 - 必须支持对同一输入重建各子 Run 的审计链。
+
+`dependsOn` 仅建立顺序。要读取已通过的依赖结果，必须显式声明 `inputsFrom`。另可用 `inputArtifactIds` 选择调用方 `allowedArtifactIds` 中的受管输出。每任务最多 8 份，检查工作区、来源 Run、完成状态与校验和，拒绝检查点。输入脱敏后最多保留首尾各 2048 个字符，作为不可信引用，`subagent.assigned` 记录来源、摘要校验和及截断标记。子任务不带父对话或会话记忆。结果最多 1 MiB，`supervisor.verified` 记录最多 512 字符摘要、逐项核验、用量、来源、产物与失败原因。历史删除需保留整棵树的关联。
 
 ### 16.7 并行与副作用冲突
 
@@ -855,6 +873,8 @@ Supervisor 只能在以下情况继续分解：
 
 出现以下情况必须停止或请求用户介入：重复计划、无进展、验收持续失败、子 Agent 互相无限委派、预算不足或权限不足。
 
+当前协议对目标及备选目标做 Unicode 规范化、大小写折叠和标点空白去重。语义近似的改写仍需人工判断。只有验收未通过且有不同产物时才可按 `alternatives` 依次尝试预留的目标。每任务最多两项，整图默认最多两次重排。重复校验和、备选耗尽或规划失败会结束该分支并记录 `supervisor.intervention`。禁止任意递归分派。
+
 ### 16.9 Super Agent 完成条件
 
 - 所有必要 Task 已终态。
@@ -862,6 +882,10 @@ Supervisor 只能在以下情况继续分解：
 - 失败和未验证项必须明确披露。
 - Supervisor 汇总不得把子 Agent 的声明当作已验证事实。
 - 最终结果必须链接关键 Artifact 和子 Run。
+
+每个任务须有 1～8 项验收条件。`read:相对路径` 校验本次成功读取记录，`evidence:文本` 要求回答与成功工具输出同时包含文本（读取文件时只检查文件内容），`contains:文本` 只核对回答中的字面值，组仅支持后者。字面匹配不证明结论正确。根结果明确区分任务验收与模型 Run 正常结束，提供子 Run 和产物 ID。
+
+N09 用 `pnpm eval:readonly` 对照单 Agent 与受监督只读任务，检查同一项目清单分析与 1、2、4 文件任务。离线结果需全部通过引用、内容、并发、预算和工作区完整性检查。并行写隔离、桌面任务树、真实模型收益评测与 P2 签收保留在 JM-M4-005～008。
 
 ### 16.10 暂不采用的能力
 
@@ -881,7 +905,7 @@ Supervisor 只能在以下情况继续分解：
 | tool_calls | id、run_id、tool_name、status、args_ref、result_ref、risk、timestamps |
 | approvals | id、tool_call_id、decision、scope、expires_at、decided_at |
 | artifacts | id、run_id、kind、path、mime、size、checksum、created_at |
-| tasks（P2） | id、root_run_id、depends_on_json、status、assigned_run_id |
+| tasks | root_id、id 组成主键，status 和 body 保存任务、依赖、当前 Run、历次结果 |
 | extensions | id、version、enabled、permissions_json、install_source |
 | owners、inbox、commands | 执行实例标识、进程号、待处理命令和去重记录 |
 | schema_migrations | version、applied_at |
@@ -914,7 +938,7 @@ Supervisor 只能在以下情况继续分解：
 
 ### 17.4 升级与恢复
 
-当前 schema v6 在 v5 的历史时间索引基础上增加 library 表与过期索引，保存已安装的扩展清单、工作区记忆和模板。写操作在事务中核对修订号，过期修改会被拒绝。首次打开已有库先检查迁移序列、必要表与关键列、SQLite 快速完整性及外键。拒绝未来版本、空的既有文件、无法识别或结构损坏的库。遇错保留原文件并报告原因，禁止自动删除重建。
+当前 schema v7 新增 tasks 表、根 Run 索引和任务状态索引。v6 在 v5 的历史时间索引基础上增加 library 表与过期索引，保存已安装的扩展清单、工作区记忆和模板。写操作在事务中核对修订号，过期修改会被拒绝。首次打开已有库先检查迁移序列、必要表与关键列、SQLite 快速完整性及外键。拒绝未来版本、空的既有文件、无法识别或结构损坏的库。遇错保留原文件并报告原因，禁止自动删除重建。
 
 升级在同一个 `BEGIN IMMEDIATE` 中重新检查版本，先保存含已提交 WAL 的数据库镜像及受管输出，再按序执行所有待迁移 DDL 与版本记录。快照使用临时目录，复制并核验成功后才改名到 `<db>.backups/v<版本>-…`。备份失败停止升级，DDL 失败回滚。保留 Run、事件顺序、产物引用与历史权限，缺失权限列的旧数据默认 `ask`。新建库和同版重开不生成升级备份。
 

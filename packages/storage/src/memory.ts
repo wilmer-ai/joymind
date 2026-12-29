@@ -1,6 +1,8 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   Approval,
+  GraphState,
+  Task,
   Artifact,
   NewRunEvent,
   RunCommand,
@@ -31,6 +33,44 @@ export class MemoryRunStore implements RunStore {
   private readonly artifacts = new Map<string, Artifact>();
   private readonly commands = new Map<string, RunCommand>();
 
+  private readonly outputs = new Map<string, string>();
+  tree(rootId: string) {
+    return [...this.runs.values()].filter((r) => r.rootRunId === rootId).map(clone);
+  }
+  graph(rootId: string): GraphState | undefined {
+    const events = this.events.get(rootId) ?? [];
+    const meta = events.findLast((e) => e.type === 'supervisor.plan');
+    if (!meta) return;
+    const tasks = new Map<string, Task>();
+    for (const e of events)
+      if (e.type.startsWith('task.')) {
+        const { task } = e.payload as { task: Task };
+        tasks.set(task.spec.id, task);
+      }
+    return clone({ ...(meta.payload as Omit<GraphState, 'tasks'>), tasks: [...tasks.values()] });
+  }
+  async saveOutput(runId: string, source: string, text: string) {
+    const id = randomUUID();
+    const artifact = {
+      id,
+      runId,
+      kind: 'output/' + source,
+      path: 'managed/' + id,
+      mime: 'text/plain',
+      size: Buffer.byteLength(text),
+      checksum: createHash('sha256').update(text).digest('hex'),
+      createdAt: new Date().toISOString(),
+    };
+    await this.createArtifact(artifact);
+    this.outputs.set(id, text);
+    return clone(artifact);
+  }
+  readOutput(id: string) {
+    const artifact = this.artifacts.get(id),
+      text = this.outputs.get(id);
+    if (!artifact || text === undefined) throw Error('Unknown artifact');
+    return { artifact: clone(artifact), text };
+  }
   async listSessionRuns(id:string) { return (await this.listRuns()).filter(r=>r.sessionId===id); }
   async listWorkspaces(){return [...this.workspaces.values()].map(clone);}
   async createWorkspace(rootPath: string, name?: string): Promise<Workspace> {
@@ -76,7 +116,18 @@ export class MemoryRunStore implements RunStore {
     if (session.workspaceId !== run.workspaceId) {
       conflict('Run workspace does not match its session', { runId: run.id, sessionId: run.sessionId });
     }
-    if (run.parentRunId !== undefined && !this.runs.has(run.parentRunId)) notFound('Parent run', run.parentRunId);
+    if (run.parentRunId !== undefined) {
+      const parent = this.runs.get(run.parentRunId);
+      if (
+        !parent ||
+        parent.rootRunId !== run.rootRunId ||
+        parent.workspaceId !== run.workspaceId ||
+        parent.sessionId !== run.sessionId ||
+        parent.status !== 'running' ||
+        parent.mode !== 'supervisor'
+      )
+        throw Error('Invalid parent run');
+    } else if (run.rootRunId !== run.id) throw Error('Missing parent');
     if (run.rootRunId !== run.id && !this.runs.has(run.rootRunId)) notFound('Root run', run.rootRunId);
     this.runs.set(run.id, clone(run));
     this.events.set(run.id, []);
