@@ -145,6 +145,8 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 
 本机 macOS arm64，Node 22.24.0、pnpm 11.22.0。冻结锁文件安装、构建、lint、类型检查、发布检查及 actionlint 通过。166 项单元和集成、17 项源码端到端、17 项解包应用与离线 CLI 测试通过。p0-v2 本地 26/26 且硬约束全过、基线匹配。`JOYMIND_PERF=1` 下冷启动、首次反馈、持久化确认和事件可见 P95 为 554、17、17、42 ms。安装工作流验证 17 次带 CLI 的候选版启动和升级前后各两次启动。
 
+首个提交 [`13b5ca9`](https://github.com/wilmer-ai/joymind/commit/13b5ca9cecdf584c8dd19221e1d0f44b9fdea17f) 的 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52470530931) 与 [Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52470530867) 通过，已核验 21 条启动记录。Windows 源码持久化确认 P95 为 83、87 ms，安装版为 114 ms。[macOS Intel 初次验收](https://github.com/wilmer-ai/joymind/actions/runs/52470530872) 中 MCP 界面流程到达 30 秒总时限，单步原因未记录。后续修复工作目录异步加载和状态轮询覆盖操作结果的风险，补充目录、服务发现及对话框关闭断言，保留原总时限复测。
+
 外部条件仍有三组真实云端 API（R14、R18）、具备 Actions 写权限的 gh 登录（E02）和 Windows 签名证书、密码及指纹（E03）。本机 SSH 推送与 gh 手动触发权限分开验证。第六批保持未签名候选版范围。
 
 ### 当前实施状态

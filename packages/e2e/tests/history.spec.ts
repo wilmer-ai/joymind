@@ -289,6 +289,8 @@ test('confirm a local MCP command, revisit its approval from background tasks an
   const app = await launch();
   try {
     const win = await app.firstWindow();
+    win.setDefaultTimeout(8000);
+    await expect(win.getByLabel('Goal', { exact: true })).toBeVisible();
     // Isolate the native dialog only. The packaged main process still validates and spawns the server.
     await app.evaluate(({ dialog }) => {
       let attempts = 0;
@@ -304,13 +306,16 @@ test('confirm a local MCP command, revisit its approval from background tasks an
       await settings.getByRole('button', { name: 'MCP · stdio' }).click();
     };
     await open();
+    await expect(settings.getByLabel('Working directory')).toHaveValue(dir);
     await settings.getByLabel('Executable path').fill(process.execPath);
     await settings.getByLabel(/Arguments/).fill('--experimental-strip-types\n' + resolve('tests/stdio-fixture.ts'));
     const start = settings.getByRole('button', { name: 'Review and start' });
+    await expect(start).toBeEnabled();
     await start.click();
     await expect(settings.getByRole('alert')).toContainText('Cancelled');
     await start.click();
     const tool = settings.getByLabel(/echo · mcp.local.echo/);
+    await expect(tool).toBeVisible();
     await expect(tool).not.toBeChecked();
     await tool.click();
     await expect(tool).toBeChecked();
@@ -323,6 +328,8 @@ test('confirm a local MCP command, revisit its approval from background tasks an
     await win.getByRole('button', { name: 'Background tasks' }).click();
     await expect(settings.locator('.task-item').first()).toContainText('Use the MCP tool');
     await settings.locator('.task-item').first().click();
+    await expect(settings).toBeHidden();
+    await expect(approve).toBeEnabled();
     await approve.click();
     await expect(win.getByText('MCP done', { exact: true })).toBeVisible();
     expect(await readFile(join(dir, 'calls.txt'), 'utf8')).toBe('hello\n');
@@ -330,6 +337,7 @@ test('confirm a local MCP command, revisit its approval from background tasks an
     await expect(settings.locator('.task-item').first()).toContainText('Completed');
     await settings.getByRole('button', { name: 'Close', exact: true }).click();
     await open();
+    await expect(settings.getByRole('button', { name: 'Stop server' })).toBeEnabled();
     await settings.getByRole('button', { name: 'Stop server' }).click();
     await expect(settings.getByText('Stopped', { exact: true })).toBeVisible();
   } finally {

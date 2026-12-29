@@ -85,22 +85,40 @@ export function LocalModels({ bridge, zh, choose, current }: { choose: (m: Local
 export function McpPanel({ bridge, zh, root }: Props & { root: string }) {
   const [state, setState] = useState<ServerStatus>();
   const [config, setConfig] = useState<ServerConfig>({ id: 'local', command: '', args: [], cwd: root, env: [], timeoutMs: 15000 });
+  const directoryTouched = useRef(false);
+  const revision = useRef(0);
+  const changing = useRef(false);
+  // Preferences can arrive after the panel has opened on a cold start.
+  useEffect(() => {
+    if (root && !directoryTouched.current) setConfig((previous) => (previous.cwd ? previous : { ...previous, cwd: root }));
+  }, [root]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let alive = true;
-    const refresh = async (initial = false) => {
+    let loading = false;
+    let initial = true;
+    const refresh = async () => {
+      if (changing.current || loading) return;
+      loading = true;
+      const current = revision.current;
       try {
         const s = await bridge.mcp({ action: 'status' });
-        if (alive) {
+        if (alive && current === revision.current) {
           setState(s);
-          if (initial && s.config) setConfig(s.config);
+          if (initial && s.config) {
+            directoryTouched.current = true;
+            setConfig(s.config);
+          }
+          initial = false;
         }
       } catch (err) {
-        if (alive) setError(errorMessage(err));
+        if (alive && current === revision.current) setError(errorMessage(err));
+      } finally {
+        loading = false;
       }
     };
-    void refresh(true);
+    void refresh();
     const id = setInterval(() => void refresh(), 2000);
     return () => {
       alive = false;
@@ -108,6 +126,9 @@ export function McpPanel({ bridge, zh, root }: Props & { root: string }) {
     };
   }, [bridge]);
   async function act(input: Parameters<JoymindBridge['mcp']>[0]) {
+    if (changing.current) return;
+    changing.current = true;
+    ++revision.current;
     setBusy(true);
     setError('');
     try {
@@ -115,6 +136,7 @@ export function McpPanel({ bridge, zh, root }: Props & { root: string }) {
     } catch (e) {
       setError(errorMessage(e));
     } finally {
+      changing.current = false;
       setBusy(false);
     }
   }
@@ -149,7 +171,13 @@ export function McpPanel({ bridge, zh, root }: Props & { root: string }) {
         </label>
         <label>
           {zh ? '工作目录' : 'Working directory'}
-          <input value={config.cwd} onChange={(e) => setConfig({ ...config, cwd: e.target.value })} />
+          <input
+            value={config.cwd}
+            onChange={(e) => {
+              directoryTouched.current = true;
+              setConfig({ ...config, cwd: e.target.value });
+            }}
+          />
         </label>
         <label>
           {zh ? '附加环境变量名（每行一个）' : 'Extra environment names (one per line)'}
@@ -182,7 +210,7 @@ export function McpPanel({ bridge, zh, root }: Props & { root: string }) {
       <button
         type="button"
         className={'button ' + (running ? 'danger' : 'primary')}
-        disabled={busy || !state || !config.command || !config.cwd}
+        disabled={busy || !state || (!running && (!config.command || !config.cwd))}
         onClick={() => void act(running ? { action: 'stop', version: state.version } : { action: 'start', config })}
       >
         {running ? (zh ? '停止服务' : 'Stop server') : zh ? '检查并启动' : 'Review and start'}
