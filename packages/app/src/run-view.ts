@@ -114,9 +114,27 @@ export function deriveRunView(events: RunEvent[]): {
     if (event.type === 'tool.approval_required') {
       const id = text(payload.approvalId);
       if (id) {
-        const { resolved, entries, bytes } = (payload.preview ?? {}) as { resolved?: string; entries?: number; bytes?: number };
+        const { resolved, entries, bytes, server, tool, command, cwd } = (payload.preview ?? {}) as {
+          resolved?: string;
+          entries?: number;
+          bytes?: number;
+          server?: string;
+          tool?: string;
+          command?: string;
+          cwd?: string;
+        };
         approvals.set(id, {
-          details: [payload.source, payload.toolVersion, resolved, entries ? `${entries} / ${bytes} B` : undefined, payload.expiresAt]
+          details: [
+            payload.source,
+            payload.toolVersion,
+            server,
+            tool,
+            command,
+            cwd,
+            resolved,
+            entries ? `${entries} / ${bytes} B` : undefined,
+            payload.expiresAt,
+          ]
             .filter(Boolean)
             .join(' · '),
           id,

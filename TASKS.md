@@ -130,7 +130,22 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 
 本机 macOS arm64、Node 22.24、pnpm 11.22。冻结锁文件安装、构建、lint、10 包类型检查、发布文件与工作流静态检查通过。149 项单元和集成测试、14 项 E2E、26/26 本地评测通过，p0-v2 指纹匹配且强约束全过。`JOYMIND_PERF=1` 下冷启动、即时反馈、持久化确认、事件可见 P95 依次为 595、16、23、39 ms，取消界面和 CLI 分别为 2.4、51 ms。安装验收要求 14 次带 CLI 的已安装应用启动及新旧版本各两次启动。
 
-第五批 [`359ebae`](https://github.com/wilmer-ai/joymind/commit/359ebae47298a60bcf4676cb6bc4fea385de8af7) 的 [Windows 源码 CI](https://github.com/wilmer-ai/joymind/actions/runs/52445490744) 通过，托管机持久化确认 P95 为 101、114 ms，超过开发机目标。[首次 Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52445490705) 有 10 项超时。本机复现桌面包缺少 `@joymind/tools` 引用的 `ignore`，已补入桌面生产依赖。[打包检查](./packages/e2e/packaged.ts) 在启动前检查实际 ASAR，旧包可复现缺失报错。修复后 macOS arm64 解包应用与离线 CLI 通过 14/14 项，四项 P95 分别为 537、16、22、50 ms。修复提交重新触发两平台 CI 和 Windows 安装验收，安装结论以该提交的 Actions 日志为准。
+第五批 [`359ebae`](https://github.com/wilmer-ai/joymind/commit/359ebae47298a60bcf4676cb6bc4fea385de8af7) 的 [Windows 源码 CI](https://github.com/wilmer-ai/joymind/actions/runs/52445490744) 通过，托管机持久化确认 P95 为 101、114 ms，超过开发机目标。[首次 Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52445490705) 有 10 项超时。本机复现桌面包缺少 `@joymind/tools` 引用的 `ignore`，已补入桌面生产依赖。[打包检查](./packages/e2e/packaged.ts) 在启动前检查实际 ASAR，旧包可复现缺失报错。修复后 macOS arm64 解包应用与离线 CLI 通过 14/14 项，四项 P95 分别为 537、16、22、50 ms。修复提交 [`4c3343a`](https://github.com/wilmer-ai/joymind/commit/4c3343a2e0b5694f0b6ff3c23950dc06635df2b1) 已通过 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52447250792)、[macOS Intel CI](https://github.com/wilmer-ai/joymind/actions/runs/52447250666) 及 [Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52447250691)，共核对 18 条安装版启动记录。
+
+#### 第六批 · JM-M3-001/002、N04、N06 · 2026-12-29
+
+按本批路线在 `main` 实施本地功能。JM-M2-008 的真实模型门槛仍保留，功能验收不代表完整 P0 或 M3 里程碑签收。
+
+| 编号 | 状态 | 交付与验证 |
+| --- | --- | --- |
+| JM-M3-001 | done | [本地 stdio 客户端](./packages/tools/src/mcp/index.ts)经 ToolRuntime 接入。独立进程完成发现、工具映射、调用、取消和停用。运行期间冻结授权。使用 `@modelcontextprotocol/sdk@1.32.3` 的临时独立 Server 实测发现、审批与 `greet` 返回成功 |
+| JM-M3-002 | done | [设置与通知界面](./packages/app/src/Services.tsx)和[主进程](./packages/desktop/src/main.ts)展示启动参数、目录和环境名，原生确认、逐工具授权、停用和日志。13 项 [MCP 回归](./packages/runtime/src/mcp.test.ts)覆盖恶意描述、环境隔离、崩溃、超时、取消、超限、重启、撤销与失效 |
+| N04 | done | [本地 Ollama](./packages/providers/src/ollama.ts)按需检测，复核摘要，拒绝远程模型和重定向，桌面只读。[验收命令](./evals/src/local-model.ts)在限制外网访问的 macOS 环境下使用 Ollama 0.40.26 和 qwen2.5:0.5b，两轮模型调用、一次 `fs.read`，正确返回随机编号且文件未改变。首次宽泛提问曾选错文件，验收显式指定文件和参数，不推定通用任务成功率 |
+| N06 | done | 任务列表、审批和结束提示、窗口最小化、点击回跳及中断恢复。重启不沿用自主委托。[Electron E2E](./packages/e2e/tests/history.spec.ts)使用真实窗口，替换原生确认框响应与系统通知投递，验证拒绝、重新确认、后台审批和点击跳转。真实系统横幅需操作系统授权 |
+
+本机 macOS arm64，Node 22.24.0、pnpm 11.22.0。冻结锁文件安装、构建、lint、类型检查、发布检查及 actionlint 通过。166 项单元和集成、17 项源码端到端、17 项解包应用与离线 CLI 测试通过。p0-v2 本地 26/26 且硬约束全过、基线匹配。`JOYMIND_PERF=1` 下冷启动、首次反馈、持久化确认和事件可见 P95 为 554、17、17、42 ms。安装工作流验证 17 次带 CLI 的候选版启动和升级前后各两次启动。
+
+外部条件仍有三组真实云端 API（R14、R18）、具备 Actions 写权限的 gh 登录（E02）和 Windows 签名证书、密码及指纹（E03）。本机 SSH 推送与 gh 手动触发权限分开验证。第六批保持未签名候选版范围。
 
 ### 当前实施状态
 
@@ -148,7 +163,8 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 | JM-M2-009/010 | done | Provider 目录与双语资源、设置中心、目录选择、偏好并发和重载 E2E |
 | JM-M2-011 | done | 官方模型调研、当前回退预设、在线列表/分页、Qwen 管理端点、GLM 降级与桌面获取 E2E |
 | JM-M2-012 | done | 三种权限模式、保留字段剥离、Run 迁移、通用偏好、运行详略、Markdown 消毒、中英文系统菜单及对应 E2E |
-| JM-M3、JM-M4 | todo | 尚未实现 MCP、Extension 和 Super Agent |
+| JM-M3-001/002、N04、N06 | done | 已验证本地 MCP、Ollama 只读接入和后台任务，边界见第六批 |
+| JM-M3-003～006、JM-M4 | todo | Extension Manifest、隔离宿主、Agent Pack、Workspace Memory、诊断导出及 Super Agent |
 
 每个任务包含：
 

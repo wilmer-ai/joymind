@@ -1,8 +1,18 @@
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Budget, PermissionMode, RunCommand, RunEvent, RunSnapshot } from '@joymind/core';
 
-type ProviderId = 'scripted' | 'openai' | 'deepseek' | 'anthropic' | 'gemini' | 'moonshot' | 'qwen' | 'zhipu' | 'openai-compatible';
-type SecretProviderId = Exclude<ProviderId, 'scripted'>;
+type ProviderId =
+  | 'scripted'
+  | 'ollama'
+  | 'openai'
+  | 'deepseek'
+  | 'anthropic'
+  | 'gemini'
+  | 'moonshot'
+  | 'qwen'
+  | 'zhipu'
+  | 'openai-compatible';
+type SecretProviderId = Exclude<ProviderId, 'scripted' | 'ollama'>;
 type Locale = 'zh-CN' | 'en-US';
 type MenuAction = { action: 'new-task' | 'open-settings' | 'select-workspace' } | { action: 'set-locale'; locale: Locale };
 
@@ -106,10 +116,21 @@ function unsubscribe(id: string): void {
 }
 
 contextBridge.exposeInMainWorld('joymind', {
+  mcp: (input: unknown) => ipcRenderer.invoke('joymind:mcp', input),
+  localModels: (port: number) => ipcRenderer.invoke('joymind:local-models', port),
+  background: (enable?: boolean) => ipcRenderer.invoke('joymind:background', enable),
+  onNotice: (listener: (event: unknown) => void) => {
+    const handler = (_: unknown, value: unknown) => listener(value);
+    ipcRenderer.on('joymind:notice', handler);
+    return () => {
+      ipcRenderer.removeListener('joymind:notice', handler);
+    };
+  },
   navigation: () => ipcRenderer.invoke('joymind:navigation') as Promise<unknown>,
   tail: (runId: string, before?: number) => ipcRenderer.invoke('joymind:run:tail', { runId, before }) as Promise<RunEvent[]>,
   output: (id: string) => ipcRenderer.invoke('joymind:run:output', id) as Promise<unknown>,
-  projectPick: (workspacePath: string, folder: boolean) => ipcRenderer.invoke('joymind:project:pick', { workspacePath, folder }) as Promise<string[]>,
+  projectPick: (workspacePath: string, folder: boolean) =>
+    ipcRenderer.invoke('joymind:project:pick', { workspacePath, folder }) as Promise<string[]>,
   projectPreview: (input: unknown) => ipcRenderer.invoke('joymind:project:preview', input) as Promise<unknown>,
   review: (id: string) => ipcRenderer.invoke('joymind:run:review', id) as Promise<unknown>,
   undoFile: (id: string, artifactId: string) => ipcRenderer.invoke('joymind:run:undo', { id, artifactId }) as Promise<unknown>,

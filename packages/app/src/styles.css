@@ -285,3 +285,19 @@ details pre { max-height: 310px; overflow: auto; margin: 7px 0 0; padding: 10px;
 .file-change { border: 1px solid var(--line); padding: 10px; border-radius: 8px; }
 .file-change[open] summary { margin-bottom: 10px; }
 .workflow-grid .error-text { color: var(--danger); }
+
+.service-row,.task-item { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.service-row label { flex:1; }
+.service-item { border-top:1px solid var(--line); padding:12px 0; overflow-wrap:anywhere; }
+.server-inputs { display:grid; min-width:0; gap:12px; border:none; padding:0; margin:0 0 12px; }
+.server-inputs textarea { min-height:60px; resize:vertical; font-family:monospace; }
+.server-inputs:disabled input, .server-inputs:disabled textarea { background:#f3f5f2; }
+.task-dialog { width:min(550px, 90vw); }
+.task-dialog h3 { margin:24px 0 10px; font-size:13px; }
+.task-item { width:100%; text-align:left; border:none; border-top:1px solid var(--line); padding:14px 6px; background:transparent; color:var(--ink); font-size:13px; }
+.task-item:hover { background:var(--accent-soft); }
+.task-item span { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.task-item small { color:var(--accent-dark); white-space:nowrap; }
+.task-dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); margin-left:5px; }
+.notice-link { background:var(--accent-soft); color:var(--accent-dark); border:0; border-radius:6px; font-size:11px; padding:7px; }
+@media (max-width:1120px){ .notice-link { display:none; } }

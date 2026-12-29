@@ -381,6 +381,12 @@ export class SqliteRunStore implements RunStore {
     return (this.db.prepare('SELECT * FROM runs WHERE session_id=? ORDER BY created_at DESC,rowid DESC').all(id) as RunRow[]).map(toRun);
   }
 
+  backgroundRuns(): RunSnapshot[] {
+    const current = this.db.prepare("SELECT * FROM runs WHERE status IN ('queued','running','waiting_for_input','waiting_for_approval','paused','interrupted') ORDER BY updated_at DESC").all() as RunRow[];
+    const recent = this.db.prepare("SELECT * FROM runs WHERE status IN ('completed','failed','cancelled') ORDER BY updated_at DESC LIMIT 8").all() as RunRow[];
+    return [...current,...recent].map(toRun);
+  }
+
   async listPage(limit: number, offset: number, sessionId?: string, workspaceId?: string) {
     const rows = sessionId
       ? this.db
@@ -758,7 +764,7 @@ export class SqliteRunStore implements RunStore {
                 `
         UPDATE runs SET
           session_id = ?, workspace_id = ?, parent_run_id = ?, root_run_id = ?,
-          agent_definition_id = ?, mode = ?, goal = ?, status = ?, version = ?,
+          agent_definition_id = ?, mode = ?, permission_mode = ?, goal = ?, status = ?, version = ?,
           budget_json = ?, usage_json = ?, created_at = ?, updated_at = ?,
           started_at = ?, finished_at = ?, finish_reason = ?, error_json = ?
         WHERE id = ? AND version = ?
@@ -771,6 +777,7 @@ export class SqliteRunStore implements RunStore {
                 updated.rootRunId,
                 updated.agentDefinitionId,
                 updated.mode,
+                updated.permissionMode,
                 updated.goal,
                 updated.status,
                 updated.version,

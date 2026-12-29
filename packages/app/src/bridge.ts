@@ -15,8 +15,18 @@ import type {
   RunSnapshot,
 } from '@joymind/core';
 
-export type ProviderId = 'scripted' | 'openai' | 'deepseek' | 'anthropic' | 'gemini' | 'moonshot' | 'qwen' | 'zhipu' | 'openai-compatible';
-export type SecretProviderId = Exclude<ProviderId, 'scripted'>;
+export type ProviderId =
+  | 'scripted'
+  | 'ollama'
+  | 'openai'
+  | 'deepseek'
+  | 'anthropic'
+  | 'gemini'
+  | 'moonshot'
+  | 'qwen'
+  | 'zhipu'
+  | 'openai-compatible';
+export type SecretProviderId = Exclude<ProviderId, 'scripted' | 'ollama'>;
 export type Locale = 'zh-CN' | 'en-US';
 export type MenuAction = { action: 'new-task' | 'open-settings' | 'select-workspace' } | { action: 'set-locale'; locale: Locale };
 
@@ -82,7 +92,50 @@ export interface RunSubscriptionError {
 
 export type Unsubscribe = () => void;
 
+export interface ServerConfig {
+  id: string;
+  command: string;
+  cwd: string;
+  args: string[];
+  env: string[];
+  timeoutMs: number;
+}
+export interface ServerStatus {
+  config?: ServerConfig;
+  running: boolean;
+  version: string;
+  tools: { name: string; alias: string; enabled: boolean }[];
+  messages: string[];
+  inherited: string[];
+}
+export interface LocalModel {
+  id: string;
+  name: string;
+  port: number;
+  toolCalling: boolean;
+  context: number | null;
+}
+export interface TaskNotice {
+  id: string;
+  status: RunSnapshot['status'];
+  open: boolean;
+}
+export interface BackgroundState {
+  runs: RunSnapshot[];
+  notify: boolean;
+  supported: boolean;
+}
 export interface JoymindBridge {
+  mcp(
+    input:
+      | { action: 'status' }
+      | { action: 'stop'; version: string }
+      | { action: 'start'; config: ServerConfig }
+      | { action: 'permit'; version: string; name: string; allow: boolean },
+  ): Promise<ServerStatus>;
+  localModels(port: number): Promise<LocalModel[]>;
+  background(enable?: boolean): Promise<BackgroundState>;
+  onNotice(listener: (event: TaskNotice) => void): Unsubscribe;
   projectPick(workspacePath: string, folder: boolean): Promise<string[]>;
   projectPreview(input: { workspacePath: string; sources: string[]; instructions: boolean }): Promise<ProjectPreview>;
   review(id: string): Promise<RunReview>;
@@ -101,7 +154,12 @@ export interface JoymindBridge {
   selectWorkspace(): Promise<{ path: string | null }>;
   openExternal(url: string): Promise<{ opened: boolean }>;
   probeTools(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<ModelCapabilities>;
-  testConnection(input: { provider: SecretProviderId; model: string; baseUrl?: string; apiKey?: string }): Promise<{ connected: boolean }>;
+  testConnection(input: {
+    provider: SecretProviderId;
+    model: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }): Promise<{ connected: boolean }>;
   listModels(input: {
     provider: SecretProviderId;
     baseUrl?: string;

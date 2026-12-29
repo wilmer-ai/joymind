@@ -4,6 +4,7 @@ import type { Budget, HistoryTarget, HistoryPreview, RunCommand, RunSnapshot, Ru
 import type { JoymindBridge, Locale, Preferences, ProviderDefinition, ProviderId, SecretSettings, StartRunInput } from './bridge';
 import { errorMessage } from './bridge';
 import { I18nProvider, systemLocale, useI18n } from './i18n';
+import { BackgroundTasks } from './Services';
 import { MarkdownContent } from './MarkdownContent';
 import { deriveRunView, formatJson, toolOutput, writeDiff } from './run-view';
 import type { ApprovalView, ToolView } from './run-view';
@@ -446,7 +447,9 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   });
   const [reference, setReference] = useState<Reference>();
   const [referenceVersion, setReferenceVersion] = useState(0);
-  const planning = agent === 'planner';
+  const local = form.provider === 'ollama';
+  const [detected, setDetected] = useState('');
+  const planning = !local && agent === 'planner';
   useEffect(() => setReference(undefined), [form.workspacePath]);
   const [startingGoal, setStartingGoal] = useState('');
   const starting = startingGoal.length > 0;
@@ -465,7 +468,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const credentialStatus =
     form.provider === 'scripted' ? undefined : settings?.providers.find((provider) => provider.provider === form.provider);
   const responsesOnly = definition.protocol === 'openai-compatible' && /^gpt-(?:6\.1-sol|6-astra)(?:-|$)/i.test(form.model.trim());
-  const needsConfiguration =
+  const needsConfiguration = local ? !detected || detected !== form.model :
     form.provider !== 'scripted' &&
     ((!credentialStatus?.configured && form.provider !== 'openai-compatible') ||
       (form.provider === 'openai-compatible' && !preferences.baseUrls['openai-compatible']));
@@ -506,6 +509,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     void bridge.preferences
       .get()
       .then((saved) => {
+        if (saved.provider === 'ollama') setAgent('reviewer');
         setPreferences(currentLocale.current === initialLocale.current ? saved : { ...saved, locale: currentLocale.current });
         if (currentLocale.current === initialLocale.current) setLocale(saved.locale);
         setForm((previous) => ({
@@ -572,6 +576,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
 
   function applyPreferences(next: Preferences) {
     setDelegated(false);
+    if (next.provider === 'ollama') {
+      setAgent('reviewer');
+      setDetected(next.models.ollama ?? '');
+    }
     setPreferences(next);
     setLocale(next.locale);
     const provider = catalog.find((item) => item.id === next.provider);
@@ -660,6 +668,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     const goal = execution?.text ?? form.goal.trim();
     const root = execution ? navigation.workspaces.find(w => w.id === selectedRun?.snapshot?.workspaceId)?.rootPath : form.workspacePath.trim();
     if (!root) { setGlobalError(t.workflow.chooseRoot); return; }
+    if (local && execution) {
+      setGlobalError(zh ? '本地模型仅支持只读审查' : 'Local models are read-only');
+      return;
+    }
     if (starting || responsesOnly || !goal || !form.model.trim() || (!execution && reference === null)) return;
     if (needsConfiguration) {
       setGlobalError(t.setupHint);
@@ -736,9 +748,29 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     dispatch({ type: 'select', runId: run.id });
   }
 
+  const openBackground = useCallback((run: RunSnapshot) => {
+    setSettingsOpen(false);
+    setDelegated(false);
+    setReport('');
+    setDeletion(undefined);
+    dispatch({ type: 'snapshot', snapshot: run });
+    dispatch({ type: 'select', runId: run.id });
+    requestAnimationFrame(() => document.querySelector('.run-details')?.scrollIntoView({ block: 'start' }));
+  }, []);
+
   function chooseProvider(provider: ProviderId) {
+    setDelegated(false);
+    if (provider === 'ollama') {
+      setAgent('reviewer');
+      setSettingsOpen(true);
+    }
     const next = catalog.find((item) => item.id === provider);
-    setForm((previous) => ({ ...previous, provider, model: preferences.models[provider] ?? next?.defaultModel ?? '' }));
+    setForm((previous) => ({
+      ...previous,
+      provider,
+      permissionMode: provider === 'ollama' ? 'ask' : previous.permissionMode,
+      model: preferences.models[provider] ?? next?.defaultModel ?? '',
+    }));
     setPreferences((previous) => ({ ...previous, provider }));
   }
 
@@ -858,6 +890,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         <div className="app-topbar">
           <span className="privacy-label">{t.localWorkspace}</span>
           <div>
+            <BackgroundTasks bridge={bridge} openRun={openBackground}/>
             <label className="top-language">
               <span className="sr-only">{t.language}</span>
               <select aria-label={t.language} value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
@@ -873,7 +906,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         <form className="composer" onSubmit={(event) => void startRun(event)}>
           <div className="composer-title">
             <span className="eyebrow">{t.newRun}</span>
-            <button type="button" className="button secondary plan-toggle" aria-pressed={planning}
+            <button type="button" disabled={local} className="button secondary plan-toggle" aria-pressed={planning}
               onClick={() => { setDelegated(false); setAgent(planning ? 'coding-assistant' : 'planner'); }}>
               {t.workflow.planOnly}
             </button>
@@ -887,7 +920,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             <div className="budget-fields">
               <label>
                 Agent
-                <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
+                <select aria-label="Agent" disabled={local} value={agent} onChange={(e) => setAgent(e.target.value)}>
                   <option value="coding-assistant">Coding Assistant</option>
                   <option value="planner">{t.workflow.planOnly}</option>
                   <option value="reviewer">{zh ? '只读审查员' : 'Read-only reviewer'}</option>
@@ -971,6 +1004,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <input
                   aria-label={t.model}
                   required
+                  readOnly={local}
                   list="composer-models"
                   value={form.model}
                   onChange={(event) => setForm((previous) => ({ ...previous, model: event.target.value }))}
@@ -987,7 +1021,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <span>{t.permissionMode}</span>
                 <select
                   aria-label={t.permissionMode}
-                  disabled={planning}
+                  disabled={planning || local}
                   value={planning ? 'ask' : form.permissionMode}
                   onChange={(event) => {
                     setDelegated(false);
@@ -1012,7 +1046,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
           )}
           {needsConfiguration && (
             <div className="configuration-hint">
-              <span>{t.setupRequired}</span>
+              <span>{local?(zh?'请检测并选择本机 Ollama 模型':'Detect and select a local Ollama model'):t.setupRequired}</span>
               <button type="button" onClick={() => setSettingsOpen(true)}>
                 {t.configureModels}
               </button>
@@ -1216,6 +1250,7 @@ function RunWorkflow({ run, zh, bridge, busy, submit, command }: {
   const request = run.events.findLast(e => e.type === 'input.requested')?.payload as { requestId:string; question:string } | undefined;
   const result = run.events.findLast(e => e.type === 'run.completed')?.payload as { content:string } | undefined;
   return <>
+    {run.events.some(e=>e.type==='tools.invalidated')&&<p className="notice">{zh?'此任务的 MCP 工具已失效。请重新确认服务和工具后新建任务。':'An MCP tool is no longer available for this run. Confirm the server and tools before starting a new task.'}</p>}
     {snapshot.status === 'waiting_for_input' && request &&
       <Clarification key={request.requestId} zh={zh} question={request.question} busy={busy}
         submit={answer => command({ type: 'answer', commandId: newCommandId(), requestId: request.requestId, answer })} />}

@@ -5,3 +5,4 @@ export * from './model-list.js';
 export * from './openai-compatible.js';
 export * from './scripted.js';
 export * from './sse.js';
+export * from './ollama.js';

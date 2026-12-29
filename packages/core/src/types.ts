@@ -248,6 +248,7 @@ export interface ToolResult {
   metadata: { exitCode?: number | null; discardedBytes?: number; durationMs: number; truncated: boolean; retryable: boolean };
 }
 export interface ToolDefinition<I = unknown, O = unknown> {
+  origin?: { server:string; tool:string };
   name: string;
   version: string;
   description: string;

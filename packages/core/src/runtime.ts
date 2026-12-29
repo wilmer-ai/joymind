@@ -30,6 +30,8 @@ import type {
 } from './types.js';
 
 interface ActiveRun {
+  tools: ToolRuntime;
+  provider?: ModelProvider;
   question?: { requestId: string; question: string };
   agent: StartRunRequest['agent'];
   decisions: string[];
@@ -62,11 +64,12 @@ export interface RuntimeOptions {
   store: RunStore;
   providers: Record<string, ModelProvider>;
   tools: ToolDefinition[];
+  extraTools?: () => ToolDefinition[];
 }
 
 function restrictPlanning(agent: StartRunRequest['agent']) {
   if (agent.metadata.id !== 'planner') return;
-  agent.spec.tools.allow = agent.spec.tools.allow.filter(name => ['fs.read', 'fs.search', 'fs.list'].includes(name));
+  agent.spec.tools.allow = agent.spec.tools.allow.filter((name) => ['fs.read', 'fs.search', 'fs.list'].includes(name));
   agent.spec.permissions.mode = 'ask';
 }
 
@@ -77,6 +80,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private readonly locks = new Map<string, Promise<unknown>>();
   private readonly commandLocks = new Map<string, Promise<unknown>>();
 
+  get hasActiveRuns() {
+    return this.active.size > 0;
+  }
+  onStatus?: (id: string, status: RunSnapshot['status']) => void;
   private readonly secrets = new Set<string>();
   protectCredential(value: string) {
     if (value.length >= 8) this.secrets.add(value);
@@ -104,6 +111,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
   async start(request: StartRunRequest): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
     restrictPlanning(agent);
+    const extras = agent.metadata.id === 'coding-assistant' ? (this.options.extraTools?.() ?? []) : [];
+    const tools = extras.length ? new ToolRuntime([...this.options.tools, ...extras]) : this.tools;
+    agent.spec.tools.allow.push(...extras.map((t) => t.name));
     const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
     const provider = this.options.providers[agent.spec.model.provider];
@@ -145,14 +155,26 @@ export class DefaultAgentRuntime implements AgentRuntime {
       { type: 'run.started', actor: 'system', payload: { goal, agent } },
       { type: 'message.user', actor: 'user', payload: { content: goal, ...(reference ? { reference } : {}) } },
     ];
+    if (extras.length)
+      initial.push({
+        type: 'tools.snapshot',
+        actor: 'system',
+        payload: { tools: extras.map(({ name, version, origin }) => ({ name, version, origin })) },
+      });
     if (store.startOwnedRun) {
       assertTransition(run.status, 'running');
-      await store.startOwnedRun(run, this.sanitize(initial.map((event) => ({ ...event, correlationId: id }))), existing ? undefined : title);
+      await store.startOwnedRun(
+        run,
+        this.sanitize(initial.map((event) => ({ ...event, correlationId: id }))),
+        existing ? undefined : title,
+      );
     } else {
       await store.createRun(run, true);
       await this.commit(id, { status: 'running', startedAt: now }, initial);
     }
     this.active.set(id, {
+      tools,
+      ...(agent.spec.model.provider === 'ollama' ? { provider } : {}),
       agent,
       decisions: [],
       messages: [
@@ -186,10 +208,24 @@ export class DefaultAgentRuntime implements AgentRuntime {
   async listSessions(workspaceId?: string) {
     return this.options.store.listSessions(workspaceId);
   }
+  invalidateTools(version: string, tool?: string) {
+    for (const [id, active] of this.active) {
+      const names = active.tools
+        .list()
+        .filter((t) => t.origin && t.version === version && (!tool || t.origin.tool === tool))
+        .map((t) => t.name);
+      if (names.length)
+        void this.commit(id, {}, [{ type: 'tools.invalidated', actor: 'system', payload: { version, names } }]).catch(() => undefined);
+    }
+  }
   async listTools() {
-    return this.tools
-      .list()
-      .map(({ name, version, description, risk, jsonSchema }) => ({ name, version, description, risk, inputSchema: jsonSchema }));
+    return [...this.tools.list(), ...(this.options.extraTools?.() ?? [])].map(({ name, version, description, risk, jsonSchema }) => ({
+      name,
+      version,
+      description,
+      risk,
+      inputSchema: jsonSchema,
+    }));
   }
 
   private async sessionSummary(id: string) {
@@ -329,7 +365,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
             throw new Error('Another executor owns this run');
           const question = active?.question ?? restored?.question;
           if (question) {
-            await this.commit(runId, { status: 'waiting_for_input' }, [{ type: 'input.requested', actor: 'agent', payload: question }], command);
+            await this.commit(
+              runId,
+              { status: 'waiting_for_input' },
+              [{ type: 'input.requested', actor: 'agent', payload: question }],
+              command,
+            );
             if (restored) {
               this.restoreAndLaunch(runId, restored);
               this.watch(run);
@@ -412,7 +453,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
           break;
         }
         case 'answer':
-          if (run.status !== 'waiting_for_input' || !active?.question || command.requestId !== active.question.requestId || !command.answer.trim())
+          if (
+            run.status !== 'waiting_for_input' ||
+            !active?.question ||
+            command.requestId !== active.question.requestId ||
+            !command.answer.trim()
+          )
             throw new JoymindError({ code: 'conflict', message: 'Question is not pending', retryable: false });
           await this.commit(
             runId,
@@ -472,6 +518,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         run.id,
         {
           status: 'interrupted',
+          ...(run.permissionMode === 'autonomous' ? { permissionMode: 'ask' } : {}),
           error: {
             code: 'interrupted',
             message: 'Runtime stopped before completion; verify side effects before resuming',
@@ -517,6 +564,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (!agent)
       throw new JoymindError({ code: 'conflict', message: 'Cannot resume a run without run.started; start a new run', retryable: false });
     restrictPlanning(agent);
+    // Never attach a replacement server to a recovered Run.
+    agent.spec.tools.allow = agent.spec.tools.allow.filter((name) => !name.startsWith('mcp.'));
+    if (agent.spec.permissions.mode === 'autonomous') agent.spec.permissions.mode = 'ask';
     const toolCallIds = new Set<string>();
     const finished = new Set<string>();
     for (const event of events) {
@@ -556,7 +606,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         });
       }
     }
-    const lastInput = events.findLast(e => e.type === 'input.requested' || e.type === 'message.user');
+    const lastInput = events.findLast((e) => e.type === 'input.requested' || e.type === 'message.user');
     if (lastInput?.type === 'input.requested' && agent.metadata.id === 'planner') {
       const { question } = lastInput.payload as { question: string };
       return { agent, messages, question: { question, requestId: randomUUID() } };
@@ -566,6 +616,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
   private restoreAndLaunch(runId: string, restored: RestoredRun): void {
     this.active.set(runId, {
+      tools: this.tools,
       agent: restored.agent,
       ...(restored.question ? { question: restored.question } : {}),
       decisions: [],
@@ -675,11 +726,17 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async execute(runId: string, agent: StartRunRequest['agent']): Promise<void> {
     const active = this.active.get(runId);
     if (!active) return;
-    const provider = this.options.providers[agent.spec.model.provider];
+    const provider = active.provider ?? this.options.providers[agent.spec.model.provider];
     if (!provider) throw new JoymindError({ code: 'configuration_error', message: 'Provider unavailable', retryable: false });
     while (true) {
       const run = await this.get(runId);
-      if (isTerminal(run.status) || run.status === 'interrupted' || run.status === 'waiting_for_input' || run.status === 'waiting_for_approval') return;
+      if (
+        isTerminal(run.status) ||
+        run.status === 'interrupted' ||
+        run.status === 'waiting_for_input' ||
+        run.status === 'waiting_for_approval'
+      )
+        return;
       if (run.status === 'paused') {
         await this.wait(active);
         continue;
@@ -696,13 +753,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
           message: capabilities.limitation ?? 'Selected model does not support tool calling',
           retryable: false,
         });
-      const descriptors = this.tools
-        .list(agent.spec.tools.allow)
-        .map((tool) => ({
-          name: tool.name,
-          description: tool.description,
-          inputSchema: agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema,
-        }));
+      const descriptors = active.tools.list(agent.spec.tools.allow).map((tool) => ({
+        name: tool.name,
+        description: tool.description,
+        inputSchema: agent.spec.permissions.mode === 'auto' && tool.risk !== 'read' ? assessmentSchema(tool.jsonSchema) : tool.jsonSchema,
+      }));
       const textParts: string[] = [];
       let usage = run.usage;
       let measured = false;
@@ -836,7 +891,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
         const question = agent.metadata.id === 'planner' && /^\s*ASK[:：]\s*(.+)/is.exec(text)?.[1]?.trim();
         if (question) {
           active.question = { requestId: randomUUID(), question };
-          await this.commit(runId, { status: 'waiting_for_input' }, [{ type: 'input.requested', actor: 'agent', payload: active.question }]);
+          await this.commit(runId, { status: 'waiting_for_input' }, [
+            { type: 'input.requested', actor: 'agent', payload: active.question },
+          ]);
           return;
         }
         await this.commit(runId, { status: 'completed', finishedAt: new Date().toISOString(), finishReason: 'Agent completed response' }, [
@@ -886,7 +943,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const now = new Date().toISOString();
       const permissionMode = agent.spec.permissions.mode;
       const assessment = active.permissionAssessments.get(call.id);
-      const definition = this.tools.get(call.name);
+      const definition = active.tools.get(call.name);
       if (
         !agent.spec.tools.allow.includes(call.name) ||
         ['network', 'external'].includes(definition.risk) ||
@@ -1037,7 +1094,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       };
       let checkpoint: (FileCheckpoint & { artifactId: string }) | undefined;
       let result = this.sanitize(
-        await this.tools.execute(
+        await active.tools.execute(
           { ...call, runId },
           {
             ...context,
@@ -1177,6 +1234,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
         decision,
       );
 
+      if (patch.status && run.status !== patch.status) {
+        try {
+          this.onStatus?.(runId, patch.status);
+        } catch {
+          /* Notification failures cannot roll back a commit. */
+        }
+      }
       return committed;
     });
   }

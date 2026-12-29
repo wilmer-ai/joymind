@@ -12,3 +12,4 @@ export function createBuiltinTools(): ToolDefinition[] {
 }
 export { projectContext } from './project.js';
 export { checkpointDiff, restoreCheckpoint } from './fs.js';
+export { McpServer, serverSchema, type ServerConfig } from './mcp/index.js';

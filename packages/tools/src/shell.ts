@@ -32,7 +32,7 @@ const shellOutput = z.object({
 type ShellInput = z.infer<typeof shellInput>;
 type ShellOutput = z.infer<typeof shellOutput>;
 
-function minimalEnvironment(): NodeJS.ProcessEnv {
+export function minimalEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {};
   const pathValue = process.env.PATH ?? process.env.Path ?? process.env.path;
   if (pathValue !== undefined) env.PATH = pathValue;
@@ -51,7 +51,7 @@ function shellCommand(command: string): { executable: string; args: string[] } {
   return { executable: '/bin/sh', args: ['-c', command] };
 }
 
-async function terminateProcessTree(child: ChildProcess): Promise<void> {
+export async function terminateProcessTree(child: ChildProcess): Promise<void> {
   if (child.exitCode !== null || child.signalCode !== null) return;
   if (process.platform === 'win32' && child.pid !== undefined) {
     await new Promise<void>((resolve) => {

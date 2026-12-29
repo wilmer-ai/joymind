@@ -1,3 +1,4 @@
+import { createServer } from 'node:http';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -182,7 +183,10 @@ test('measure fresh profiles, local feedback and committed event visibility', as
 test('opens a 100k-event history at the tail and pages backwards without replaying old state', async () => {
   test.setTimeout(45000);
   const { dir, launch } = await prepare([]);
-  const c = await createJoymindRuntime({ dbPath: join(dir, 'db'), scriptedResponses: [[{ type: 'text_delta', text: 'first response' }]] });
+  const c = await createJoymindRuntime({
+    dbPath: join(dir, 'db'),
+    scriptedResponses: [[{ type: 'text_delta', text: 'first response' }]],
+  });
   const run = await c.runtime.start({ workspacePath: dir, goal: 'Large history', agent: defaultAgent });
   for await (const event of c.runtime.events(run.id)) if (event.type === 'run.completed') break;
   let version = (await c.runtime.get(run.id)).version;
@@ -272,6 +276,160 @@ test('preview trusted references, clarify a plan, execute with approval and rest
     await button('Confirm restore').click();
     await expect(win.locator('.file-change summary')).toContainText('restored');
     expect(await readFile(join(dir, 'doc.txt'), 'utf8')).toBe('Edited draft');
+  } finally {
+    await app.close();
+  }
+});
+
+test('confirm a local MCP command, revisit its approval from background tasks and stop the server', async () => {
+  const { dir, launch } = await prepare([
+    [{ type: 'tool_call', call: { id: 'demo', name: 'mcp.local.echo', arguments: { text: 'hello' } } }],
+    [{ type: 'text_delta', text: 'MCP done' }],
+  ]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    // Isolate the native dialog only. The packaged main process still validates and spawns the server.
+    await app.evaluate(({ dialog }) => {
+      let attempts = 0;
+      dialog.showMessageBox = async (...args: unknown[]) => {
+        const detail = (args.at(-1) as { detail?: string }).detail;
+        if (!detail?.includes('stdio-fixture.ts') || !detail.includes('cwd')) throw Error('Incomplete native confirmation');
+        return { response: attempts++, checkboxChecked: false };
+      };
+    });
+    const settings = win.getByRole('dialog');
+    const open = async () => {
+      await win.getByRole('button', { name: 'Settings', exact: true }).click();
+      await settings.getByRole('button', { name: 'MCP · stdio' }).click();
+    };
+    await open();
+    await settings.getByLabel('Executable path').fill(process.execPath);
+    await settings.getByLabel(/Arguments/).fill('--experimental-strip-types\n' + resolve('tests/stdio-fixture.ts'));
+    const start = settings.getByRole('button', { name: 'Review and start' });
+    await start.click();
+    await expect(settings.getByRole('alert')).toContainText('Cancelled');
+    await start.click();
+    const tool = settings.getByLabel(/echo · mcp.local.echo/);
+    await expect(tool).not.toBeChecked();
+    await tool.click();
+    await expect(tool).toBeChecked();
+    await settings.getByRole('button', { name: 'Close', exact: true }).click();
+    await win.getByLabel('Goal', { exact: true }).fill('Use the MCP tool');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    const approve = win.getByRole('button', { name: 'Approve this action' });
+    await expect(approve).toBeVisible();
+    await expect(readFile(join(dir, 'calls.txt'))).rejects.toThrow();
+    await win.getByRole('button', { name: 'Background tasks' }).click();
+    await expect(settings.locator('.task-item').first()).toContainText('Use the MCP tool');
+    await settings.locator('.task-item').first().click();
+    await approve.click();
+    await expect(win.getByText('MCP done', { exact: true })).toBeVisible();
+    expect(await readFile(join(dir, 'calls.txt'), 'utf8')).toBe('hello\n');
+    await win.getByRole('button', { name: 'Background tasks' }).click();
+    await expect(settings.locator('.task-item').first()).toContainText('Completed');
+    await settings.getByRole('button', { name: 'Close', exact: true }).click();
+    await open();
+    await settings.getByRole('button', { name: 'Stop server' }).click();
+    await expect(settings.getByText('Stopped', { exact: true })).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+test('local wizard probes loopback only on demand and opens a read-only run without keys', async () => {
+  let calls = 0;
+  const server = createServer((req, res) => {
+    calls++;
+    if (req.headers.authorization) {
+      res.writeHead(401).end();
+      return;
+    }
+    if (req.url === '/api/tags') res.end(JSON.stringify({ models: [{ name: 'tiny', digest: 'abc' }] }));
+    else if (req.url === '/api/show') res.end(JSON.stringify({ model_info: { 'tiny.context_length': 8192 }, capabilities: ['tools'] }));
+    else if (req.url === '/v1/chat/completions') {
+      res.setHeader('content-type', 'text/event-stream');
+      res.end('data: {"choices":[{"delta":{"content":"Local task complete"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+    } else res.writeHead(400).end();
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const address = server.address();
+  if (!address || typeof address === 'string') throw Error('No port');
+  const { launch } = await prepare([]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await win.getByRole('button', { name: 'Settings', exact: true }).click();
+    const settings = win.getByRole('dialog');
+    await settings.getByRole('button', { name: /Local models · Ollama/ }).click();
+    await settings.getByLabel('Local port').fill(String(address.port));
+    expect(calls).toBe(0);
+    await settings.getByRole('button', { name: 'Detect local models' }).click();
+    await expect(settings.getByText(/8192/)).toBeVisible();
+    await settings.getByRole('button', { name: 'Use read-only' }).click();
+    await expect(settings).toBeHidden();
+    await expect(win.getByRole('main').getByLabel('Permission mode', { exact: true })).toBeDisabled();
+    await win.getByLabel('Goal', { exact: true }).fill('Local check');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await expect(win.getByText('Local task complete', { exact: true })).toBeVisible();
+    expect(calls).toBe(5);
+    await win.reload();
+    await expect(win.getByText('Detect and select a local Ollama model')).toBeVisible();
+    expect(calls).toBe(5);
+  } finally {
+    server.closeAllConnections();
+    server.close();
+    await app.close();
+  }
+});
+
+test('notification clicks return to the right task after minimizing without revealing its goal', async () => {
+  const { launch } = await prepare([
+    [{ type: 'tool_call', call: { id: 'write', name: 'fs.write', arguments: { path: 'approved.txt', content: 'ok' } } }],
+    [{ type: 'text_delta', text: 'Task fulfilled' }],
+  ]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await app.evaluate(({ Notification }) => {
+      Notification.isSupported = () => true;
+      Notification.prototype.show = function () {
+        Object.assign(globalThis, { testToast: { title: this.title, body: this.body, click: () => this.emit('click') } });
+      };
+      Notification.prototype.close = function () {
+        this.emit('close');
+      };
+    });
+    await win.getByRole('button', { name: 'Background tasks' }).click();
+    const panel = win.getByRole('dialog');
+    const opt = panel.getByLabel('System notifications for this session');
+    await expect(opt).toBeEnabled();
+    await opt.click();
+    await expect(opt).toBeChecked();
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await win.getByLabel('Goal', { exact: true }).fill('Private test goal');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    const approve = win.getByRole('button', { name: 'Approve this action' });
+    await expect(approve).toBeVisible();
+    const clickNotice = async () =>
+      app.evaluate(() => {
+        const t = (globalThis as unknown as { testToast: { title: string; body: string; click: () => void } }).testToast;
+        t.click();
+        return t.title + ' ' + t.body;
+      });
+    await app.evaluate(({ BrowserWindow }) =>
+      BrowserWindow.getAllWindows()[0]!.webContents.send('joymind:menu:action', { action: 'new-task' }),
+    );
+    await expect(approve).toBeHidden();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.isMinimized())).toBe(true);
+    const title = await clickNotice();
+    expect(title).toContain('waiting for approval');
+    expect(title).not.toContain('Private test goal');
+    await expect(approve).toBeVisible();
+    await approve.click();
+    await expect(win.getByText('Task fulfilled', { exact: true })).toBeVisible();
+    await expect.poll(clickNotice).toContain('completed');
   } finally {
     await app.close();
   }

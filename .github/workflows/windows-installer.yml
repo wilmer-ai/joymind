@@ -73,8 +73,8 @@ jobs:
           $installed = $executions | Where-Object { $_.packaged -and $_.path -eq $env:JOYMIND_EXECUTABLE }
           $old = @($installed | Where-Object { $_.version -eq '0.4.0' })
           $current = @($installed | Where-Object { $_.version -eq $env:JOYMIND_UPGRADE_VERSION })
-          # At least 14 packaged launches plus two launches for each upgrade phase.
-          if ($old.Count -lt 2 -or @($current | Where-Object cli).Count -lt 14 -or @($current | Where-Object { !$_.cli }).Count -lt 2) {
+          # At least 17 packaged launches plus two launches for each upgrade phase.
+          if ($old.Count -lt 2 -or @($current | Where-Object cli).Count -lt 17 -or @($current | Where-Object { !$_.cli }).Count -lt 2) {
             throw 'Missing installed CLI or restart evidence in transcript'
           }
       - uses: actions/upload-artifact@v4

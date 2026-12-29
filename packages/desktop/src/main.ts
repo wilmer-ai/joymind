@@ -1,11 +1,12 @@
 import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join, relative, isAbsolute, resolve } from 'node:path';
-import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 import { planningAgent, agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
 import type { RunCommand } from '@joymind/core';
 import {
+  OllamaProvider,
   createModelProvider,
   probeTools,
   getProviderDefinition,
@@ -18,6 +19,7 @@ import type { RemoteProviderId } from '@joymind/providers';
 import { z } from 'zod';
 import {
   channels,
+  mcpSchema,
   projectPreviewSchema,
   historyTargetSchema,
   commandSchema,
@@ -244,7 +246,99 @@ async function resolveProviderConnection(input: z.infer<typeof modelListSchema>)
 }
 
 function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: ProviderSecretStore): void {
-  const { store, runtime } = runtimeContext;
+  const { store, runtime, mcp } = runtimeContext;
+  let local = new OllamaProvider();
+  handle(channels.localModels, z.number().int().min(1).max(65535), async (_, port) => {
+    try {
+      const candidate = new OllamaProvider();
+      const models = await candidate.discover(port);
+      local = candidate;
+      runtime.registerProvider('ollama', candidate);
+      return models;
+    } catch {
+      throw Error('无法连接本机 Ollama / Local Ollama unavailable');
+    }
+  });
+  handle(channels.mcp, mcpSchema, async (event, input) => {
+    switch (input.action) {
+      case 'status':
+        return mcp.status();
+      case 'stop':
+        if (input.version !== mcp.status().version) throw Error('Stale server');
+        await mcp.stop();
+        return mcp.status();
+      case 'permit':
+        return mcp.permit(input.version, input.name, input.allow);
+      case 'start': {
+        const owner = BrowserWindow.fromWebContents(event.sender);
+        if (!owner || event.senderFrame !== event.sender.mainFrame) throw Error('Invalid MCP caller');
+        const zh = activeLocale === 'zh-CN';
+        const c = input.config;
+        const detail = JSON.stringify(
+          { id: c.id, command: c.command, args: c.args, cwd: c.cwd, env: [...mcp.status().inherited, ...c.env], timeoutMs: c.timeoutMs },
+          null,
+          2,
+        );
+        if (detail.length > 1800 || runtime.protectText(detail) !== detail) throw Error('Command too long or contains a credential');
+        const { response } = await dialog.showMessageBox(owner, {
+          type: 'warning',
+          buttons: zh ? ['取消', '确认启动'] : ['Cancel', 'Start server'],
+          defaultId: 0,
+          cancelId: 0,
+          message: zh
+            ? '允许此程序以你的账户权限运行？进程隔离不限制文件或网络访问。'
+            : 'Run with your account permissions? This process can access files and the network.',
+          detail,
+        });
+        if (response !== 1) throw Error(zh ? '已取消' : 'Cancelled');
+        return mcp.start(c);
+      }
+    }
+  });
+  let notify = false;
+  const visible = new Map<string, Notification>();
+  handle(channels.background, z.boolean().optional(), async (_, enable) => {
+    const supported = Notification.isSupported();
+    if (enable !== undefined) notify = supported && enable;
+    if (!notify) {
+      for (const n of visible.values()) n.close();
+      visible.clear();
+    }
+    return { runs: store.backgroundRuns(), notify, supported };
+  });
+  runtime.onStatus = (id, status) => {
+    visible.get(id)?.close();
+    visible.delete(id);
+    if (!['waiting_for_input', 'waiting_for_approval', 'completed', 'failed', 'cancelled'].includes(status)) return;
+    const send = (open: boolean) => {
+      for (const w of BrowserWindow.getAllWindows()) {
+        if (w.isDestroyed()) continue;
+        if (open) {
+          if (w.isMinimized()) w.restore();
+          w.show();
+          w.focus();
+        }
+        w.webContents.send(channels.taskNotice, { id, status, open });
+      }
+    };
+    send(false);
+    if (!notify || closing) return;
+    const labels: Record<string, string> = {
+      waiting_for_input: '等待补充信息',
+      waiting_for_approval: '等待审批',
+      completed: '已完成',
+      cancelled: '已取消',
+      failed: '失败',
+    };
+    const title = activeLocale === 'zh-CN' ? '任务' + labels[status] : 'Task ' + status.replaceAll('_', ' ');
+    const n = new Notification({ title, body: 'Joymind · ' + id.slice(0, 8), silent: true });
+    visible.set(id, n);
+    n.once('click', () => send(true));
+    n.once('close', () => {
+      if (visible.get(id) === n) visible.delete(id);
+    });
+    n.show();
+  };
   handle(channels.navigation, z.undefined(), async () => ({
     workspaces: await store.listWorkspaces(),
     sessions: await store.listSessions(),
@@ -262,31 +356,47 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     await undoFile(runtimeContext, input.id, input.artifactId);
     return reviewRun(runtimeContext, input.id);
   });
-  handle(channels.projectPick, z.object({ workspacePath: z.string().trim().min(1).max(4096), folder: z.boolean() }).strict(), async (_, input) => {
-    const result = await dialog.showOpenDialog({
-      defaultPath: input.workspacePath, properties: [input.folder ? 'openDirectory' : 'openFile', 'multiSelections'],
-    });
-    return result.filePaths.map(file => {
-      const name = relative(input.workspacePath, file) || '.';
-      if (isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw new Error('Select a file in this workspace');
-      return name;
-    });
-  });
+  handle(
+    channels.projectPick,
+    z.object({ workspacePath: z.string().trim().min(1).max(4096), folder: z.boolean() }).strict(),
+    async (_, input) => {
+      const result = await dialog.showOpenDialog({
+        defaultPath: input.workspacePath,
+        properties: [input.folder ? 'openDirectory' : 'openFile', 'multiSelections'],
+      });
+      return result.filePaths.map((file) => {
+        const name = relative(input.workspacePath, file) || '.';
+        if (isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw new Error('Select a file in this workspace');
+        return name;
+      });
+    },
+  );
   handle(channels.projectPreview, projectPreviewSchema, async (_, input) =>
-    projectContext(input.workspacePath, input.sources, input.instructions, s => runtime.protectText(s)));
+    projectContext(input.workspacePath, input.sources, input.instructions, (s) => runtime.protectText(s)),
+  );
   handle(channels.report, z.string().uuid().optional(), async (_, id) => runtime.report(id));
   handle(channels.historyPreview, historyTargetSchema, async (_, input) => store.previewHistory(input));
   handle(channels.historyDelete, z.object({ target: historyTargetSchema, revision: z.string().length(64) }).strict(), async (_, input) =>
     store.deleteHistory(input.target, input.revision),
   );
   handle(channels.startRun, startRunSchema, async (_event, input) => {
+    if (input.provider === 'ollama') {
+      const capabilities = await local.capabilities(input.model);
+      if (!capabilities.toolCalling) throw Error('This local model does not support tools');
+      if (input.agent !== 'reviewer' || input.permissionMode !== 'ask') throw Error('Local Ollama requires the read-only reviewer');
+    }
     let goal = input.goal;
     let planContext = '';
     if (input.plan) {
       const plan = await store.getRun(input.plan.id);
       const workspace = await store.getWorkspace(plan.workspaceId);
-      if (plan.agentDefinitionId !== 'planner' || plan.status !== 'completed' || plan.sessionId !== input.sessionId ||
-          resolve(input.workspacePath) !== workspace.rootPath) throw new Error('Choose a completed plan in the same session');
+      if (
+        plan.agentDefinitionId !== 'planner' ||
+        plan.status !== 'completed' ||
+        plan.sessionId !== input.sessionId ||
+        resolve(input.workspacePath) !== workspace.rootPath
+      )
+        throw new Error('Choose a completed plan in the same session');
       const clarifications: string[] = [];
       let cursor = 0;
       while (true) {
@@ -300,14 +410,21 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
         }
         if (events.length < 200) break;
       }
-      planContext = 'Confirmed plan context (no inherited permissions)\n' +
-        JSON.stringify({ planId: plan.id, originalGoal: plan.goal, clarifications }) + '\n';
-      goal = [input.goal, (activeLocale === 'zh-CN' ? '工作范围 ' : 'Scope · ') + input.plan.scope,
-        (activeLocale === 'zh-CN' ? '验收条件 ' : 'Acceptance · ') + input.plan.criteria].join('\n');
+      planContext =
+        'Confirmed plan context (no inherited permissions)\n' +
+        JSON.stringify({ planId: plan.id, originalGoal: plan.goal, clarifications }) +
+        '\n';
+      goal = [
+        input.goal,
+        (activeLocale === 'zh-CN' ? '工作范围 ' : 'Scope · ') + input.plan.scope,
+        (activeLocale === 'zh-CN' ? '验收条件 ' : 'Acceptance · ') + input.plan.criteria,
+      ].join('\n');
     }
     let reference: string | undefined;
     if (input.reference) {
-      const preview = await projectContext(input.workspacePath, input.reference.sources, input.reference.instructions, s => runtime.protectText(s));
+      const preview = await projectContext(input.workspacePath, input.reference.sources, input.reference.instructions, (s) =>
+        runtime.protectText(s),
+      );
       if (preview.digest !== input.reference.digest) throw new Error('引用已变化，请重新预览 / References changed. Preview again.');
       reference = preview.content;
     }
@@ -354,7 +471,18 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     stopSubscription(event.sender, input.subscriptionId);
     return { unsubscribed: true };
   });
-  handle(channels.catalog, z.undefined(), async () => providerCatalog);
+  handle(channels.catalog, z.undefined(), async () => [
+    ...providerCatalog,
+    {
+      id: 'ollama',
+      name: 'Ollama (local)',
+      protocol: 'openai-compatible',
+      modelList: 'none',
+      customEndpoint: false,
+      defaultModel: '',
+      models: [],
+    },
+  ]);
   handle(channels.secretSettings, z.undefined(), async () => secretStore.settings());
   handle(channels.preferencesGet, z.undefined(), async () => preferences.get());
   handle(channels.preferencesSave, preferencesInputSchema, async (_event, input) => {
@@ -418,6 +546,12 @@ async function createWindow(): Promise<void> {
       allowRunningInsecureContent: false,
     },
   });
+  window.on('close', (event) => {
+    if (!closing && context?.runtime.hasActiveRuns) {
+      event.preventDefault();
+      window.minimize();
+    }
+  });
   window.once('ready-to-show', () => window.show());
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   window.webContents.on('will-navigate', (event) => event.preventDefault());
@@ -442,6 +576,7 @@ async function initialize(): Promise<void> {
   await createWindow();
 }
 
+if (process.platform === 'win32') app.setAppUserModelId('dev.joymind.desktop');
 app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });

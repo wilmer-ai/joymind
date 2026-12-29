@@ -1,8 +1,13 @@
 import { budgetSchema, permissionModeSchema } from '@joymind/core';
 import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
+import { serverSchema } from '@joymind/runtime';
 
 export const channels = {
+  mcp: 'joymind:mcp',
+  localModels: 'joymind:local-models',
+  background: 'joymind:background',
+  taskNotice: 'joymind:notice',
   projectPick: 'joymind:project:pick',
   projectPreview: 'joymind:project:preview',
   review: 'joymind:run:review',
@@ -39,24 +44,37 @@ const runIdSchema = z.string().min(1).max(200);
 const commandIdSchema = z.string().min(1).max(200);
 const approvalIdSchema = z.string().min(1).max(200);
 
-export const providerSchema = providerIdSchema;
+export const providerSchema = z.enum([...providerIdSchema.options, 'ollama']);
+export const mcpSchema = z.discriminatedUnion('action', [
+  z.object({ action: z.literal('status') }).strict(),
+  z.object({ action: z.literal('start'), config: serverSchema }).strict(),
+  z.object({ action: z.literal('stop'), version: z.string().uuid() }).strict(),
+  z.object({ action: z.literal('permit'), version: z.string().uuid(), name: z.string().max(128), allow: z.boolean() }).strict(),
+]);
 export const secretProviderSchema = providerIdSchema.exclude(['scripted']);
 export const localeSchema = z.enum(['zh-CN', 'en-US']);
 
 export const historyTargetSchema = z.object({ kind: z.enum(['session', 'run']), id: runIdSchema }).strict();
-const referenceSchema = z.object({
-  sources: z.array(z.string().trim().min(1).max(1024)).max(32),
-  instructions: z.boolean(),
-}).strict();
+const referenceSchema = z
+  .object({
+    sources: z.array(z.string().trim().min(1).max(1024)).max(32),
+    instructions: z.boolean(),
+  })
+  .strict();
 export const projectPreviewSchema = referenceSchema.extend({ workspacePath: z.string().trim().min(1).max(4096) });
 export const startRunSchema = z
   .object({
     sessionId: runIdSchema.optional(),
     delegated: z.boolean().optional(),
     reference: referenceSchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
-    plan: z.object({
-      id: z.string().uuid(), scope: z.string().trim().min(1).max(2000), criteria: z.string().trim().min(1).max(2000),
-    }).strict().optional(),
+    plan: z
+      .object({
+        id: z.string().uuid(),
+        scope: z.string().trim().min(1).max(2000),
+        criteria: z.string().trim().min(1).max(2000),
+      })
+      .strict()
+      .optional(),
     agent: z.enum(['coding-assistant', 'reviewer', 'planner']).default('coding-assistant'),
     budget: budgetSchema.optional(),
     workspacePath: z.string().trim().min(1).max(4096),
@@ -66,8 +84,12 @@ export const startRunSchema = z
     permissionMode: permissionModeSchema,
   })
   .strict()
-  .refine(input => !input.plan || (input.sessionId && input.agent === 'coding-assistant' && input.permissionMode === 'ask' && !input.delegated), { message: 'Plan execution needs a new approval scope' })
-  .refine(input => input.agent !== 'planner' || input.permissionMode === 'ask', { message: 'Planning is read-only' })
+  .refine(
+    (input) =>
+      !input.plan || (input.sessionId && input.agent === 'coding-assistant' && input.permissionMode === 'ask' && !input.delegated),
+    { message: 'Plan execution needs a new approval scope' },
+  )
+  .refine((input) => input.agent !== 'planner' || input.permissionMode === 'ask', { message: 'Planning is read-only' })
   .refine((input) => input.permissionMode !== 'autonomous' || input.delegated === true, { message: 'Confirm delegation for this run' });
 
 export const preferencesInputSchema = z

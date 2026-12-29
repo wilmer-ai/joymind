@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   commandSchema,
+  mcpSchema,
   connectionTestSchema,
   preferencesInputSchema,
   secretSaveSchema,
@@ -17,6 +18,13 @@ describe('desktop IPC schemas', () => {
     expect(startRunSchema.parse({ ...base, plan, sessionId: 'x' }).plan).toEqual(plan);
     expect(() => startRunSchema.parse({ ...base, agent: 'planner', permissionMode: 'auto' })).toThrow();
     expect(() => startRunSchema.parse({ ...base, reference: { content: 'unverified' } })).toThrow();
+  });
+
+  it('separates MCP control, local models and shared credentials', () => {
+    expect(() => mcpSchema.parse({ action: 'start', command: 'node' })).toThrow();
+    expect(() => mcpSchema.parse({ action: 'permit', name: 'echo', allow: true })).toThrow();
+    expect(() => mcpSchema.parse({ action: 'status', env: { HOME: 'x' } })).toThrow();
+    expect(() => secretSaveSchema.parse({ provider: 'ollama', apiKey: 'private' })).toThrow();
   });
 
   it('rejects unknown fields and malformed run commands', () => {

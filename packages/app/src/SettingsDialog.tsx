@@ -3,6 +3,7 @@ import { errorMessage } from './bridge';
 import type {
   JoymindBridge, Preferences, ProviderDefinition, SecretProviderId, SecretSettings,
 } from './bridge';
+import { McpPanel, LocalModels } from './Services';
 import { useI18n } from './i18n';
 
 export function SettingsDialog({ bridge, catalog, preferences, settings, onPreferences, onSettings, onClose }: {
@@ -16,8 +17,9 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
 }) {
   const { locale, t, setLocale } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
-  const remoteProviders = catalog.filter((provider) => provider.id !== 'scripted');
-  const [selected, setSelected] = useState<SecretProviderId>(preferences.provider === 'scripted' ? 'deepseek' : preferences.provider);
+  const remoteProviders = catalog.filter((provider) => provider.id !== 'scripted' && provider.id!=='ollama');
+  const [panel,setPanel]=useState<'ollama'|'mcp'|'remote'>(preferences.provider==='ollama'?'ollama':'remote');
+  const [selected, setSelected] = useState<SecretProviderId>(preferences.provider === 'scripted'||preferences.provider==='ollama' ? 'deepseek' : preferences.provider);
   const definition = remoteProviders.find((provider) => provider.id === selected) ?? remoteProviders[0];
   const [models, setModels] = useState(preferences.models);
   const [baseUrls, setBaseUrls] = useState(preferences.baseUrls);
@@ -46,6 +48,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
   if (!definition) return null;
 
   function chooseProvider(provider: SecretProviderId) {
+    setPanel('remote');
     setSelected(provider);
     setApiKey('');
     setError('');
@@ -188,11 +191,29 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
         </section>
         <div className="settings-grid">
           <nav className="provider-nav" aria-label={t.provider}>
-            {remoteProviders.map((provider) => <button type="button" key={provider.id} aria-label={provider.name} className={selected === provider.id ? 'selected' : ''} onClick={() => chooseProvider(provider.id as SecretProviderId)}>
+            <button type="button" className={panel==='ollama'?'selected':''} onClick={()=>setPanel('ollama')}>{locale==='zh-CN'?'本地模型 · Ollama':'Local models · Ollama'}</button>
+            <button type="button" className={panel==='mcp'?'selected':''} onClick={()=>setPanel('mcp')}>MCP · stdio</button>
+            {remoteProviders.map((provider) => <button type="button" key={provider.id} aria-label={provider.name} className={panel==='remote' && selected === provider.id ? 'selected' : ''} onClick={() => chooseProvider(provider.id as SecretProviderId)}>
               <span>{provider.name}</span>{settings?.providers.find((item) => item.provider === provider.id)?.configured && <span className="configured-dot" title={t.configured} />}
             </button>)}
           </nav>
-          <section className="provider-form">
+          {panel === 'mcp' ? (
+            <McpPanel zh={locale === 'zh-CN'} bridge={bridge} root={preferences.workspacePath} />
+          ) : panel === 'ollama' ? (
+            <LocalModels
+              zh={locale === 'zh-CN'}
+              bridge={bridge}
+              current={models.ollama ?? ''}
+              choose={async (m) => {
+                const saved = await bridge.preferences.save({
+                  ...preferences, provider: 'ollama', models: { ...models, ollama: m.id },
+                  permissionMode: 'ask', runDetail, showToolTimeline,
+                });
+                onPreferences(saved);
+                onClose();
+              }}
+            />
+          ) : <section className="provider-form">
             <div className="provider-form-title"><div><h3>{definition.name}</h3><span className="muted small">{definition.protocol}</span></div><span className={status?.configured ? 'secure-ok small' : 'muted small'}>{status?.configured ? t.configured : t.notConfigured}</span></div>
             <label><span>{t.model}</span><input aria-label={t.model} required list="settings-models" value={model} onChange={(event) => { setModels((previous) => ({ ...previous, [selected]: event.target.value })); setFeedback(''); }} /><datalist id="settings-models">{availableModels.map((item) => <option key={item} value={item} />)}</datalist></label>
             <p className="muted small field-hint">{definition.modelList === 'none' ? t.modelListUnsupported : t.customModelHelp}</p>
@@ -213,7 +234,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
               {status?.source === 'encrypted' && <button type="button" className="button ghost danger-text" disabled={busy !== undefined} onClick={() => void removeKey()}>{t.deleteKey}</button>}
               <button type="button" className="button primary save-settings" disabled={busy !== undefined || !model.trim()} onClick={() => void savePreferences()}>{t.saveSettings}</button>
             </div>
-          </section>
+          </section>}
         </div>
       </div>
     </div>
