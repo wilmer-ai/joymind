@@ -28,6 +28,21 @@ describe('SqliteRunStore persistence', () => {
     return store;
   }
 
+  it('rolls back the new session, owner and run if startup cannot commit its first event', async () => {
+    const db = openStore();
+    const workspace = await db.createWorkspace('/work');
+    const run = createRunFixture('new-session', workspace.id);
+    const event = { type: 'run.started', actor: 'system', payload: {} } as const;
+    await expect(db.startOwnedRun(run, [{ ...event, payload: { invalid: BigInt(1) } }], 'New')).rejects.toThrow();
+    expect(await db.listSessions()).toEqual([]);
+    expect(await db.listRuns()).toEqual([]);
+    await db.startOwnedRun(run, [event], 'New');
+    const other = openStore();
+    expect(await other.getRun(run.id)).toMatchObject({ status: 'running', version: 1 });
+    expect(await other.listEvents(run.id)).toHaveLength(1);
+    await expect(other.commit(run.id, 1, {}, [])).rejects.toThrow();
+  });
+
   it('retains runs, events and associated records after reopening', async () => {
     const first = openStore();
     const workspace = await first.createWorkspace('/work');

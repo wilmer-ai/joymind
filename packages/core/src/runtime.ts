@@ -104,13 +104,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
       : ((await store.listWorkspaces()).find((w) => w.rootPath === root) ?? (await store.createWorkspace(root, basename(root))));
     if (root !== workspace.rootPath || (existing && existing.workspaceId !== workspace.id))
       throw new JoymindError({ code: 'configuration_error', message: 'Session belongs to a different workspace', retryable: false });
-    const session = existing ?? (await store.createSession(workspace.id, goal.slice(0, 80)));
+    const title = goal.slice(0, 80);
+    const sessionId = existing?.id ?? (store.startOwnedRun ? randomUUID() : (await store.createSession(workspace.id, title)).id);
     const history = existing ? await this.sessionSummary(existing.id) : '';
     const now = new Date().toISOString();
     const id = randomUUID();
     const run: RunSnapshot = {
       id,
-      sessionId: session.id,
+      sessionId,
       workspaceId: workspace.id,
       rootRunId: request.parentRunId ?? id,
       ...(request.parentRunId ? { parentRunId: request.parentRunId } : {}),
@@ -125,11 +126,17 @@ export class DefaultAgentRuntime implements AgentRuntime {
       createdAt: now,
       updatedAt: now,
     };
-    await this.options.store.createRun(run, true);
-    await this.commit(id, { status: 'running', startedAt: now }, [
+    const initial: NewRunEvent[] = [
       { type: 'run.started', actor: 'system', payload: { goal, agent } },
       { type: 'message.user', actor: 'user', payload: { content: goal } },
-    ]);
+    ];
+    if (store.startOwnedRun) {
+      assertTransition(run.status, 'running');
+      await store.startOwnedRun(run, this.sanitize(initial.map((event) => ({ ...event, correlationId: id }))), existing ? undefined : title);
+    } else {
+      await store.createRun(run, true);
+      await this.commit(id, { status: 'running', startedAt: now }, initial);
+    }
     this.active.set(id, {
       agent,
       decisions: [],

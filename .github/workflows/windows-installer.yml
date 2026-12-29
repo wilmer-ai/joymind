@@ -1,6 +1,11 @@
 name: Windows installer acceptance
 on:
   workflow_dispatch:
+    inputs:
+      signed:
+        description: Require Authenticode on candidate installer and app (main only)
+        type: boolean
+        default: false
   push:
     branches: [main]
 permissions:
@@ -19,6 +24,8 @@ jobs:
         with:
           node-version: 22
           cache: pnpm
+      - name: Test signature policy
+        run: ./scripts/windows-signature.test.ps1
       - name: Build previous installer from schema v4
         shell: pwsh
         run: |
@@ -33,13 +40,34 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm --filter @joymind/desktop exec node -e "require('electron')"
       - run: pnpm dist:cli
-      - run: pnpm dist:installer
+      - if: inputs.signed != true
+        run: pnpm dist:installer
+      - name: Prepare signed build without signing secrets
+        if: inputs.signed == true
+        run: |
+          pnpm build
+          pnpm --filter @joymind/desktop exec tsx scripts/release.ts desktop
+      - name: Build signed candidate
+        if: inputs.signed == true
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+          EXPECTED_SIGNER: ${{ vars.WIN_SIGNER_THUMBPRINT }}
+        run: |
+          if ($env:GITHUB_REF -ne 'refs/heads/main' -or !$env:WIN_CSC_LINK -or !$env:WIN_CSC_KEY_PASSWORD -or $env:EXPECTED_SIGNER -notmatch '^[A-Fa-f0-9]{40}$') {
+            throw 'Signed acceptance requires main, a Windows signing certificate, password and expected thumbprint'
+          }
+          pnpm --filter @joymind/desktop exec electron-builder --win nsis --x64 '-c.forceCodeSigning=true' --publish never
       - name: Verify installed paths, history and lifecycle
         shell: pwsh
+        env:
+          SIGNED: ${{ inputs.signed || false }}
+          EXPECTED_SIGNER: ${{ vars.WIN_SIGNER_THUMBPRINT }}
         run: |
           Start-Transcript -Path windows-acceptance.log
           try {
-            ./scripts/windows-acceptance.ps1 -PreviousInstaller "$env:RUNNER_TEMP/previous/packages/desktop/release/Joymind-0.4.0-win-x64.exe"
+            ./scripts/windows-acceptance.ps1 -PreviousInstaller "$env:RUNNER_TEMP/previous/packages/desktop/release/Joymind-0.4.0-win-x64.exe" -RequireSigned:($env:SIGNED -eq 'true')
           } finally { Stop-Transcript }
           $executions = Get-Content windows-acceptance.log | Where-Object { $_ -like '{"test":*' } | ForEach-Object { $_ | ConvertFrom-Json }
           $installed = $executions | Where-Object { $_.packaged -and $_.path -eq $env:JOYMIND_EXECUTABLE }

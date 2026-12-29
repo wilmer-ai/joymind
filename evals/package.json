@@ -1,6 +1,6 @@
 {
   "name": "@joymind/evals", "version": "0.5.0-rc.1", "private": true, "type": "module",
-  "scripts": { "test": "vitest run src/score.test.ts", "typecheck": "tsc --noEmit", "eval": "tsx src/index.ts" },
+  "scripts": { "test": "vitest run src", "typecheck": "tsc --noEmit", "eval": "tsx src/index.ts" },
   "dependencies": { "@joymind/core": "workspace:*", "@joymind/runtime": "workspace:*" },
   "devDependencies": { "tsx": "latest" }
 }

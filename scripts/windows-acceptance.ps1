@@ -1,5 +1,5 @@
 # Run only on a disposable Windows runner with no Joymind installation.
-param([Parameter(Mandatory)][string]$PreviousInstaller)
+param([Parameter(Mandatory)][string]$PreviousInstaller, [switch]$RequireSigned)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 if (-not $IsWindows) { throw 'Requires PowerShell 7 on Windows' }
@@ -11,12 +11,20 @@ if (Test-Path $install) { throw 'Use a clean VM with no prior installation' }
 $env:JOYMIND_EXECUTABLE = Join-Path $install 'Joymind.exe'
 $env:JOYMIND_UPGRADE_VERSION = $version
 $env:JOYMIND_UPGRADE_DIR = Join-Path $env:TEMP ("joymind-upgrade-" + [guid]::NewGuid())
+. "$PSScriptRoot/windows-signature.ps1"
+function Test-JoymindSignature([string]$file, [bool]$required) {
+  $signature = Get-AuthenticodeSignature -FilePath $file
+  $signature | Select-Object Path,Status,@{Name='Thumbprint'; Expression={$_.SignerCertificate.Thumbprint}}
+  if ($required) { Assert-JoymindSignature $signature $env:EXPECTED_SIGNER }
+}
 function Invoke-JoymindInstaller([string]$file) {
   Get-FileHash -Path $file -Algorithm SHA256
-  Get-AuthenticodeSignature -FilePath $file | Select-Object Path,Status
+  $required = $RequireSigned -and $file -eq $candidate
+  Test-JoymindSignature $file $required
   $proc = Start-Process -FilePath $file -ArgumentList "/S /D=$install" -Wait -PassThru
   if ($proc.ExitCode -ne 0 -or !(Test-Path $env:JOYMIND_EXECUTABLE)) { throw 'Installation failed' }
   Get-FileHash -Path $env:JOYMIND_EXECUTABLE
+  Test-JoymindSignature $env:JOYMIND_EXECUTABLE $required
 }
 function Uninstall-JoymindCandidate {
   $uninstaller = Join-Path $install 'Uninstall Joymind.exe'

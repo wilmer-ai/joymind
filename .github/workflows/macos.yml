@@ -1,0 +1,18 @@
+name: macOS CI
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      runner:
+        type: choice
+        description: Hosted macOS runner
+        options: [macos-latest, macos-15-intel]
+        default: macos-latest
+permissions:
+  contents: read
+jobs:
+  macos:
+    uses: ./.github/workflows/verify.yml
+    with:
+      os: ${{ inputs.runner || (github.event_name == 'push' && contains(github.event.head_commit.message, '[macos-intel]') && 'macos-15-intel' || 'macos-latest') }}

@@ -37,6 +37,10 @@ pnpm eval:live --provider deepseek --model "$DEEPSEEK_MODEL" --out evaluation-de
 3. `cancel` 在首个可见文本增量发出取消，预期取消及停止事件，无完成或文件副作用。过快完成导致未能证明取消时判失败。
 4. `authentication` 使用随机生成的无效测试令牌向同一端点发起一次请求，预期鉴权错误归类。无需修改真实凭据。检查事件、统计、本地数据库和报告中的凭据明文，CLI 用例另检查标准输出和错误。
 
+### 三组联合签收
+
+在表中账号参数之外设置 `OPENAI_COMPATIBLE_MODEL`、`ANTHROPIC_MODEL` 和 `DEEPSEEK_MODEL`，指定账户实际可用的模型。`pnpm acceptance:check` 仅检查配置，不发请求。`pnpm acceptance:live` 会先预检并构建，在干净工作区依次运行三组真实测试，会产生费用。任一组失败时停止。报告位于忽略的 `evals/release/<提交>-<时间>/`，检查每组均为指定模型的真实运行、四个场景无缺项、硬约束和多轮验证通过后才生成 `summary.json`。记录版本和环境，单独复核报告脱敏、平台和安装证据后再签收 R18。不要提交密钥和原始报告。
+
 ## 判读报告
 
 - `summary` 统计任务是否达到预期。正确拒绝、按预期失败和受控取消都可能是通过的用例。`rows[].metrics` 保留 Runtime 观察到的 Run 状态、重试、工具失败、审批、用量和耗时，`trace` 记录事件顺序，不保存模型响应正文。`groups` 将程序模拟与协议服务分开。

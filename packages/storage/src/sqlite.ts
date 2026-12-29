@@ -530,9 +530,13 @@ export class SqliteRunStore implements RunStore {
   }
 
   async createSession(workspaceId: string, title: string): Promise<Session> {
+    return this.insertSession(randomUUID(), workspaceId, title);
+  }
+
+  private insertSession(id: string, workspaceId: string, title: string): Session {
     this.requireWorkspace(workspaceId);
     const now = new Date().toISOString();
-    const session: Session = { id: randomUUID(), workspaceId, title, createdAt: now, updatedAt: now };
+    const session: Session = { id, workspaceId, title, createdAt: now, updatedAt: now };
     this.db
       .prepare(
         `
@@ -621,7 +625,20 @@ export class SqliteRunStore implements RunStore {
     this.db.prepare('UPDATE inbox SET error=? WHERE run_id=? AND id=? AND token=?').run(error, id, command.commandId, this.token);
   }
 
+  async startOwnedRun(run: RunSnapshot, events: NewRunEvent[], newSessionTitle?: string): Promise<void> {
+    // Only synchronous operations inside the outer transaction. Nested writes use SQLite savepoints.
+    this.db.transaction(() => {
+      if (newSessionTitle !== undefined) this.insertSession(run.sessionId, run.workspaceId, newSessionTitle);
+      this.insertRun(run, true);
+      this.writeCommit(run.id, 0, { status: 'running', startedAt: run.createdAt }, events);
+    }).immediate();
+  }
+
   async createRun(run: RunSnapshot, owned = false): Promise<void> {
+    this.insertRun(run, owned);
+  }
+
+  private insertRun(run: RunSnapshot, owned: boolean): void {
     const session = this.requireSession(run.sessionId);
     this.requireWorkspace(run.workspaceId);
     if (session.workspace_id !== run.workspaceId) {
@@ -692,6 +709,17 @@ export class SqliteRunStore implements RunStore {
     command?: RunCommand,
     decision?: Approval,
   ): Promise<RunEvent[]> {
+    return this.writeCommit(runId, expectedVersion, patch, newEvents, command, decision);
+  }
+
+  private writeCommit(
+    runId: string,
+    expectedVersion: number,
+    patch: Partial<RunSnapshot>,
+    newEvents: NewRunEvent[],
+    command?: RunCommand,
+    decision?: Approval,
+  ): RunEvent[] {
     return this.asConflict(
       () =>
         this.db

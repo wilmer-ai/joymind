@@ -15,6 +15,8 @@ export interface RunStore {
   forward?(runId: string, command: RunCommand): Promise<void>;
   incoming?(runId: string): RunCommand | undefined;
   decline?(runId: string, command: RunCommand, error: string): void;
+  /** Persist a new session (if needed), ownership, running state and initial events together. */
+  startOwnedRun?(run: RunSnapshot, events: NewRunEvent[], newSessionTitle?: string): Promise<void>;
   createRun(run: RunSnapshot, owned?: boolean): Promise<void>;
   getRun(id: string): Promise<RunSnapshot>;
   listRuns(limit?: number): Promise<RunSnapshot[]>;

@@ -101,6 +101,20 @@ Codex 在 `main` 开发。完整证据见[九项发布验收、平台与模型�
 
 **同一提交的托管复验**　[`474c895`](https://github.com/wilmer-ai/joymind/commit/474c895a2be43791789bb59c172530c373d6adb4) 通过 [Windows x64](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755912)、[macOS Intel](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533) 和 [NSIS 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)。两平台各通过 136 项单元及集成测试、13 项 E2E、26/26 本地评测和发布文件校验，安装版另通过 13 项 E2E 及历史版、升级版重启验证。托管 ARM 运行器容量不足，本轮明确选用 Intel。未签名状态与真实 API 缺口见[发布验收记录](./docs/release-0.5.0-rc.1.md#windows-x64-安装验收)。
 
+#### 第四批 · R14、R18、E01～E04 · 2026-12-29
+
+Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口径。
+
+| 编号 | 状态 | 交付与未完成项 |
+| --- | --- | --- |
+| R14、R18 | in_progress | [联合预检和签收](./evals/README.md#三组联合签收)验证指定模型、真实分组、写后回读、拒绝、取消、鉴权和脱敏。缺少三组凭据和模型 ID 时在发起请求前终止。三组各需 4/4，第 2～4 项真实证据与完整 P0 尚待签收 |
+| E01 | in_progress | Windows 和 macOS 分开触发并复用 [相同检查](./.github/workflows/verify.yml)，允许手动重跑和选择 macOS 架构。工作流静态校验通过，托管结果以当次作业为准 |
+| E02 | in_progress | `pnpm github:check` 验证 SSH 推送预检成功，gh 当前为 willmove 且无仓库写权限。需要 wilmer-ai 的 CLI 登录和 Actions 写权限后验收手动重跑 |
+| E03 | in_progress | [NSIS 签名流程](./.github/workflows/windows-installer.yml)支持手动强制签名，校验候选安装器和安装后 EXE。PowerShell 合成签名策略 5 项通过，缺实际证书、密码和指纹 |
+| E04 | done | SQLite 将新会话、Run 归属和首次事件纳入一次事务。回滚、并发归属和持久化验证通过。常规开发机执行原性能断言，托管机另记观察值 |
+
+本机 macOS arm64、Node 22.24、pnpm 11.22。构建、lint、类型检查、139 项单元及集成、13 项 E2E、发布检查、26/26 本地评测及 actionlint 通过。`JOYMIND_PERF=1` 下冷启动、即时反馈、持久化确认、事件可见 P95 依次为 582、15、26、41 ms。取消 UI 和 CLI 分别为 4.3、43 ms。
+
 ### 当前实施状态
 
 | 任务 | 状态 | 证据或剩余事项 |
