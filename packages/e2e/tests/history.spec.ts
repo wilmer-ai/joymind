@@ -116,20 +116,26 @@ test('measure fresh profiles, local feedback and committed event visibility', as
     const app = await launch();
     try {
       const win = await app.firstWindow();
+      // The form can be visible before the saved workspace arrives over IPC.
+      // Include that wait in cold start and never measure a disabled button click.
       await win.getByLabel('Goal', { exact: true }).waitFor();
+      await expect(win.getByLabel('Workspace path', { exact: true })).toHaveValue(dir);
       cold.push(Date.now() - start);
       const reader = await createJoymindRuntime({ dbPath: join(dir, 'db') });
       try {
         for (let k = 0; k < 4; k++) {
           await win.getByLabel('Goal', { exact: true }).fill('Measure-' + k);
+          await expect(win.locator('.start-button')).toBeEnabled();
           const result = await win.evaluate(async (k: number) => {
+            const startButton = document.querySelector<HTMLButtonElement>('.start-button');
+            if (!startButton || startButton.disabled) throw Error('Composer is not ready for sample ' + k);
             const started = Date.now();
-            document.querySelector<HTMLButtonElement>('.start-button')!.click();
+            startButton.click();
             function frame(selector: string, expected: string) {
               return new Promise<number>((resolve, reject) => {
                 function check() {
                   if (Date.now() - started > 5000) {
-                    reject(new Error('Render timeout ' + expected));
+                    reject(new Error('Render timeout for ' + selector + ' on sample ' + k));
                     return;
                   }
                   const node = document.querySelector(selector);
