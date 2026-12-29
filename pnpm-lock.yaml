@@ -109,6 +109,9 @@ importers:
       diff:
         specifier: latest
         version: 9.0.0
+      ignore:
+        specifier: 7.0.14
+        version: 7.0.14
       zod:
         specifier: latest
         version: 4.6.7
@@ -135,6 +138,9 @@ importers:
         specifier: workspace:*
         version: link:../runtime
     devDependencies:
+      '@electron/asar':
+        specifier: 3.4.1
+        version: 3.4.1
       '@playwright/test':
         specifier: latest
         version: 1.65.0

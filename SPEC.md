@@ -1172,7 +1172,7 @@ pnpm eval
 
 - Windows、macOS、Linux 桌面安装包按验证进度发布。
 - `pnpm dist:dir` 生成解包应用，`pnpm dist:installer` 使用本机平台安装目标，`pnpm dist:cli` 生成带 Node 原生依赖的 npm tarball。均不自动发布。
-- `pnpm test:packaged` 从分发包离线安装 CLI，核对版本。桌面每次启动校验 `app.isPackaged`、实际可执行路径、版本和资源。缺少目标立即失败。安装器验收还要保留全新安装、重启、跨版本升级、卸载与签名状态记录。
+- `pnpm test:packaged` 启动前检查实际安装目录的 `app.asar`，确认桌面应用和内置 `@joymind` 包声明的运行时依赖已随包分发，再从分发包离线安装 CLI，核对版本。桌面每次启动校验 `app.isPackaged`、实际可执行路径、版本和资源。缺少目标立即失败。安装器验收还要保留全新安装、重启、跨版本升级、卸载与签名状态记录。
 - GitHub Actions 在推送和拉取请求时分别启动 Windows 和 macOS 工作流，复用同一验证流程，可单独手动重跑。平台结论分开记录。`pnpm github:check` 比对目标仓库、Git 推送预检和 gh 当前账号的仓库权限，无法据此推定 Actions 写入权限。默认使用 `macos-latest`。遇到 ARM 运行器容量不足时，推送的末次提交可加 `[macos-intel]`，改用 `macos-15-intel` 执行相同测试，单独记录架构。
 - 签名验收仅允许在 `main` 手动指定 `signed=true`，通过 Actions Secrets 提供 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，仓库变量 `WIN_SIGNER_THUMBPRINT` 指定预期签名证书指纹。强制签名并检查候选安装器和已安装应用的 Authenticode 状态与身份。缺失、无效或签名主体不符时失败。历史版本只记录签名状态。
 - Windows 安装验收可手动触发，或在推送到 `main` 的最后一条提交消息中加入 `[windows-installer]`。运行器必须是全新环境。验证两个版本安装时的 SHA-256、签名状态、实际启动路径与版本，分别检查安装后 CLI 互读和取消、跨版本重启、历史和受管输出、卸载后用户库保留。安装验收日志必须包含 Playwright 记录，未签名候选版不得标为已签名发布。

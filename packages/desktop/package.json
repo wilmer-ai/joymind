@@ -21,6 +21,7 @@
     "@joymind/runtime": "workspace:*",
     "better-sqlite3": "latest",
     "diff": "latest",
+    "ignore": "7.0.14",
     "zod": "latest"
   },
   "devDependencies": {

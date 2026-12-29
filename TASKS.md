@@ -130,6 +130,8 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 
 本机 macOS arm64、Node 22.24、pnpm 11.22。冻结锁文件安装、构建、lint、10 包类型检查、发布文件与工作流静态检查通过。149 项单元和集成测试、14 项 E2E、26/26 本地评测通过，p0-v2 指纹匹配且强约束全过。`JOYMIND_PERF=1` 下冷启动、即时反馈、持久化确认、事件可见 P95 依次为 595、16、23、39 ms，取消界面和 CLI 分别为 2.4、51 ms。安装验收要求 14 次带 CLI 的已安装应用启动及新旧版本各两次启动。
 
+第五批 [`359ebae`](https://github.com/wilmer-ai/joymind/commit/359ebae47298a60bcf4676cb6bc4fea385de8af7) 的 [Windows 源码 CI](https://github.com/wilmer-ai/joymind/actions/runs/52445490744) 通过，托管机持久化确认 P95 为 101、114 ms，超过开发机目标。[首次 Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52445490705) 有 10 项超时。本机复现桌面包缺少 `@joymind/tools` 引用的 `ignore`，已补入桌面生产依赖。[打包检查](./packages/e2e/packaged.ts) 在启动前检查实际 ASAR，旧包可复现缺失报错。修复后 macOS arm64 解包应用与离线 CLI 通过 14/14 项，四项 P95 分别为 537、16、22、50 ms。修复提交重新触发两平台 CI 和 Windows 安装验收，安装结论以该提交的 Actions 日志为准。
+
 ### 当前实施状态
 
 | 任务 | 状态 | 证据或剩余事项 |

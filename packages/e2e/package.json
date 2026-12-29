@@ -2,5 +2,5 @@
   "name": "@joymind/e2e", "version": "0.5.0-rc.1", "private": true, "type": "module",
   "scripts": { "typecheck": "tsc --noEmit", "test": "playwright test" },
   "dependencies": { "@joymind/core": "workspace:*", "@joymind/runtime": "workspace:*" },
-  "devDependencies": { "@playwright/test": "latest", "tsx": "latest" }
+  "devDependencies": { "@electron/asar": "3.4.1", "@playwright/test": "latest", "tsx": "latest" }
 }
