@@ -1,9 +1,9 @@
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { ToolContext } from '@joymind/core';
-import { createBuiltinTools, executeTool } from './index.js';
+import { projectContext, createBuiltinTools, executeTool } from './index.js';
 
 let workspacePath: string;
 let context: ToolContext;
@@ -136,4 +136,41 @@ it('omits sensitive files from read, listing and search',async()=>{
  expect((await call('fs.read',{path:'.env.local'})).error?.code).toBe('permission_denied');
  expect(JSON.stringify((await call('fs.list',{})).content)).not.toContain('.env.local');
  expect(JSON.stringify((await call('fs.search',{query:'needle'})).content)).not.toContain('needle');
+});
+
+describe('project files', () => {
+  it('applies nested ignore files, skips sensitive inputs and only includes opted-in instructions', async () => {
+    const root = workspacePath;
+    await mkdir(join(root,'doc'));
+    await writeFile(join(root,'.gitignore'), '*.tmp\n');
+    await writeFile(join(root,'AGENTS.md'),'Root instructions');
+    await writeFile(join(root,'doc','AGENTS.md'),'Nested instructions');
+    await writeFile(join(root,'doc','.gitignore'), 'hidden*\n!included.tmp\n');
+    await writeFile(join(root,'doc','hidden.md'),'private needle');
+    await writeFile(join(root,'doc','ignored.tmp'),'ignored needle');
+    await writeFile(join(root,'doc','included.tmp'),'visible needle');
+    await writeFile(join(root,'doc','.env'),'sensitive needle');
+    await writeFile(join(root,'doc','ok.txt'),'token=secret-token-value');
+    const preview = await projectContext(root, ['doc'], false);
+    expect(preview.content).not.toMatch(/(sensitive|private|ignored) needle|secret-token-value|instructions/);
+    expect(preview.content).toContain('visible needle');
+    const enabled = await projectContext(root, ['doc'], true);
+    expect(enabled.content).toContain('Root instructions');
+    expect(enabled.content).toContain('Nested instructions');
+    expect(enabled.tokens).toBeGreaterThan(0);
+    expect(enabled.digest).not.toBe(preview.digest);
+    await writeFile(join(root,'doc','included.tmp'),'modified needle');
+    expect((await projectContext(root, ['doc'], true)).digest).not.toBe(enabled.digest);
+    const result = await call('fs.search', {query:'needle'});
+    expect(JSON.stringify(result)).toContain('modified needle');
+    expect(JSON.stringify(result)).not.toMatch(/(sensitive|private|ignored) needle/);
+    await expect(projectContext(root,['doc/.env'],false)).rejects.toThrow();
+    await expect(projectContext(root,['doc/ignored.tmp'],false)).rejects.toThrow();
+    await expect(projectContext(root,['../other'],false)).rejects.toThrow();
+  });
+  it('refuses binary and oversized references instead of silently sending them', async () => {
+    await writeFile(join(workspacePath,'binary'),Buffer.from([0,123]));
+    await writeFile(join(workspacePath,'large'),'x'.repeat(33000));
+    for (const source of ['binary','large']) await expect(projectContext(workspacePath,[source],false)).rejects.toThrow();
+  });
 });

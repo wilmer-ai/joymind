@@ -3,6 +3,10 @@ import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
 
 export const channels = {
+  projectPick: 'joymind:project:pick',
+  projectPreview: 'joymind:project:preview',
+  review: 'joymind:run:review',
+  undoFile: 'joymind:run:undo',
   navigation: 'joymind:navigation',
   historyPreview: 'joymind:history:preview',
   historyDelete: 'joymind:history:delete',
@@ -40,11 +44,20 @@ export const secretProviderSchema = providerIdSchema.exclude(['scripted']);
 export const localeSchema = z.enum(['zh-CN', 'en-US']);
 
 export const historyTargetSchema = z.object({ kind: z.enum(['session', 'run']), id: runIdSchema }).strict();
+const referenceSchema = z.object({
+  sources: z.array(z.string().trim().min(1).max(1024)).max(32),
+  instructions: z.boolean(),
+}).strict();
+export const projectPreviewSchema = referenceSchema.extend({ workspacePath: z.string().trim().min(1).max(4096) });
 export const startRunSchema = z
   .object({
     sessionId: runIdSchema.optional(),
     delegated: z.boolean().optional(),
-    agent: z.enum(['coding-assistant', 'reviewer']).default('coding-assistant'),
+    reference: referenceSchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
+    plan: z.object({
+      id: z.string().uuid(), scope: z.string().trim().min(1).max(2000), criteria: z.string().trim().min(1).max(2000),
+    }).strict().optional(),
+    agent: z.enum(['coding-assistant', 'reviewer', 'planner']).default('coding-assistant'),
     budget: budgetSchema.optional(),
     workspacePath: z.string().trim().min(1).max(4096),
     goal: z.string().trim().min(1).max(20_000),
@@ -53,6 +66,8 @@ export const startRunSchema = z
     permissionMode: permissionModeSchema,
   })
   .strict()
+  .refine(input => !input.plan || (input.sessionId && input.agent === 'coding-assistant' && input.permissionMode === 'ask' && !input.delegated), { message: 'Plan execution needs a new approval scope' })
+  .refine(input => input.agent !== 'planner' || input.permissionMode === 'ask', { message: 'Planning is read-only' })
   .refine((input) => input.permissionMode !== 'autonomous' || input.delegated === true, { message: 'Confirm delegation for this run' });
 
 export const preferencesInputSchema = z

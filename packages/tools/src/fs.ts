@@ -1,10 +1,11 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { open, readFile, readdir, rm, stat, writeFile, link, rename, lstat } from 'node:fs/promises';
+import { realpath, open, readFile, readdir, rm, stat, writeFile, link, rename, lstat } from 'node:fs/promises';
 import path from 'node:path';
 import { createTwoFilesPatch } from 'diff';
 import { z } from 'zod';
-import type { ToolContext, ToolDefinition } from '@joymind/core';
+import type { FileCheckpoint, ToolContext, ToolDefinition } from '@joymind/core';
+import { projectFilter } from './project.js';
 import { approvalRequired, ToolError } from './errors.js';
 import { resolveWorkspacePath, sensitive } from './paths.js';
 
@@ -118,6 +119,7 @@ async function executeList(input: ListInput, context: ToolContext) {
 async function executeSearch(input: SearchInput, context: ToolContext) {
   const root = await resolveWorkspacePath(context.workspacePath, input.path, { allowWorkspaceRoot: true });
   const matches: Array<{ path: string; line: number; text: string }> = [];
+  const visible = projectFilter(await realpath(context.workspacePath));
   const pending = [root];
   let filesSearched = 0;
   const query = input.caseSensitive ? input.query : input.query.toLocaleLowerCase();
@@ -127,6 +129,7 @@ async function executeSearch(input: SearchInput, context: ToolContext) {
     const current = pending.pop();
     if (current === undefined) break;
     const currentStat = await stat(current);
+    if (!await visible(current, currentStat.isDirectory())) continue;
     if (currentStat.isDirectory()) {
       const entries = await readdir(current, { withFileTypes: true });
       for (let index = entries.length - 1; index >= 0; index -= 1) {
@@ -212,12 +215,27 @@ async function guarded<T extends {resolved:string}, R>(context:ToolContext, insp
   }
 }
 
+async function checkpoint(context: ToolContext, resolved: string, exists: boolean, after: string | null, afterMode: number | null, expected?: string) {
+  if (!context.checkpoint) return;
+  const info = exists ? await lstat(resolved) : undefined;
+  if (info && (!info.isFile() || info.size > MAX_WRITE_BYTES)) return;
+  const bytes = info ? await readFile(resolved) : Buffer.alloc(0);
+  if (expected && digest(bytes) !== expected) throw new ToolError('stale_preview', 'Original content changed');
+  if (bytes.length > MAX_WRITE_BYTES || containsBinaryData(bytes) || !bytes.equals(Buffer.from(bytes.toString()))) return;
+  const root = await realpath(context.workspacePath);
+  await context.checkpoint({
+    path: path.relative(root, resolved), before: exists ? digest(bytes) : null,
+    after, afterMode, mode: info ? info.mode & 0o777 : 0o600,
+  }, bytes.toString());
+}
+
 async function executeWrite(input: WriteInput, context: ToolContext) {
   if (context.approved !== true) throw approvalRequired('fs.write');
-  return guarded(context, () => previewWrite(input,context), async ({resolved,diff,mode,exists},check) => {
+  return guarded(context, () => previewWrite(input,context), async ({resolved,diff,mode,exists,before},check) => {
     const temporary = path.join(path.dirname(resolved),'.joymind-write-'+randomUUID());
     await writeFile(temporary,input.content,{flag:'wx',mode});
     try {
+      await checkpoint(context, resolved, exists, digest(input.content), (await lstat(temporary)).mode & 0o777, before);
       await check();
       if (exists) await rename(temporary,resolved);
       else await link(temporary,resolved);
@@ -229,6 +247,7 @@ async function executeWrite(input: WriteInput, context: ToolContext) {
 async function executeDelete(input: DeleteInput, context: ToolContext) {
   if (context.approved !== true) throw approvalRequired('fs.delete');
   return guarded(context, () => previewDelete(input,context), async ({resolved},check) => {
+    await checkpoint(context, resolved, true, null, null);
     await check();
     await rm(resolved, { recursive: input.recursive, force: false });
     return { path: input.path, recursive: input.recursive };
@@ -263,4 +282,43 @@ export function createFileTools(): ToolDefinition[] {
       capabilities: ['filesystem:delete'], idempotency: 'idempotent', preview: previewDelete, execute: executeDelete,
     },
   ];
+}
+
+async function inspectCheckpoint(root: string, point: FileCheckpoint) {
+  const resolved = await resolveWorkspacePath(root, point.path, { allowMissing: true });
+  if (resolved !== path.resolve(await realpath(root), point.path)) throw new Error('Checkpoint target moved');
+  const info = await lstat(resolved).catch((e: NodeJS.ErrnoException) => {
+    if (e.code !== 'ENOENT') throw e;
+    return undefined;
+  });
+  if (info && (!info.isFile() || info.size > MAX_WRITE_BYTES)) throw new Error('Checkpoint target changed');
+  const bytes = info ? await readFile(resolved) : Buffer.alloc(0);
+  if ((info ? info.mode & 0o777 : null) !== point.afterMode || (info ? digest(bytes) : null) !== point.after) throw new Error('File changed after the agent edit');
+  return { resolved, content: bytes.toString(), mode: info?.mode };
+}
+
+export async function checkpointDiff(root: string, point: FileCheckpoint, original: string) {
+  const current = await inspectCheckpoint(root, point);
+  return createTwoFilesPatch(point.path, point.path, original, current.content, '', '', { context: 3, timeout: 200 }) ?? '';
+}
+
+// Restore only the original bytes captured by the host. No renderer-supplied paths or content.
+export async function restoreCheckpoint(root: string, point: FileCheckpoint, original: string) {
+  if (point.before !== null && digest(original) !== point.before) throw new Error('Invalid checkpoint data');
+  const context = { workspacePath: root, signal: new AbortController().signal };
+  return guarded(context, () => inspectCheckpoint(root, point), async ({ resolved }, check) => {
+    if (point.before === null) {
+      if (point.after === null) throw new Error('No file change');
+      await check();
+      await rm(resolved);
+      return;
+    }
+    const temporary = path.join(path.dirname(resolved), '.joymind-write-' + randomUUID());
+    await writeFile(temporary, original, { flag: 'wx', mode: point.mode & 0o777 });
+    try {
+      await check();
+      if (point.after === null) await link(temporary, resolved);
+      else await rename(temporary, resolved);
+    } finally { await rm(temporary, { force: true }); }
+  });
 }

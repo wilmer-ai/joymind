@@ -9,6 +9,16 @@ import {
 } from './contracts.js';
 
 describe('desktop IPC schemas', () => {
+  it('binds a confirmed plan to a session and requires fresh approvals', () => {
+    const base = { workspacePath: '.', goal: 'Plan', provider: 'scripted', model: 'test', permissionMode: 'ask' };
+    const plan = { id: 'e97135e2-66e7-4f1c-bd3f-97b3d52bbc5b', scope: 'docs', criteria: 'tested' };
+    expect(() => startRunSchema.parse({ ...base, plan })).toThrow();
+    expect(() => startRunSchema.parse({ ...base, plan, sessionId: 'x', permissionMode: 'auto' })).toThrow();
+    expect(startRunSchema.parse({ ...base, plan, sessionId: 'x' }).plan).toEqual(plan);
+    expect(() => startRunSchema.parse({ ...base, agent: 'planner', permissionMode: 'auto' })).toThrow();
+    expect(() => startRunSchema.parse({ ...base, reference: { content: 'unverified' } })).toThrow();
+  });
+
   it('rejects unknown fields and malformed run commands', () => {
     expect(() =>
       startRunSchema.parse({

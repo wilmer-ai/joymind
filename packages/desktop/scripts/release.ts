@@ -52,7 +52,7 @@ function visit(dir: string) {
     if (pkg.version !== version) throw new Error('Inconsistent version ' + id);
   } else {
     const licenses = readdirSync(dir)
-      .filter((f) => /^(license|notice|copying)(\.|$)/i.test(f))
+      .filter((f) => /^(license|notice|copying)([.-]|$)/i.test(f))
       .sort();
     if (!licenses.length || !pkg.license) throw new Error('Missing notices for ' + id);
     deps.set(id, { dir, license: pkg.license, text: licenses.map((f) => read(join(dir, f))).join('\n') });

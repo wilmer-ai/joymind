@@ -27,6 +27,8 @@ export type AppAction =
 
 const eventStatuses: Record<string, RunStatus> = {
   'run.started': 'running',
+  'input.requested': 'waiting_for_input',
+  'message.user': 'running',
   'run.paused': 'paused',
   'run.resumed': 'running',
   'run.cancelled': 'cancelled',

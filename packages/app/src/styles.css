@@ -269,3 +269,19 @@ details pre { max-height: 310px; overflow: auto; margin: 7px 0 0; padding: 10px;
 .run-config { margin:10px 0; font-size:13px; color:var(--accent-dark); }
 .run-config summary, .tool-content summary { cursor:pointer; }
 .stream-output,.notice pre,.tool-content pre { overflow:auto; max-height:300px; white-space:pre-wrap; overflow-wrap:anywhere; }
+
+.composer-title { gap: 12px; flex-wrap: wrap; }
+.plan-toggle { margin-left: auto; min-height: 30px; padding: 5px 10px; }
+.plan-toggle[aria-pressed=true] { background: var(--accent); color: white; }
+.project-files { margin-top: 12px; color: var(--muted); font-size: 12px; }
+.project-files summary, .file-change summary { cursor: pointer; font-weight: 600; overflow-wrap: anywhere; }
+.workflow-grid { display: grid; gap: 10px; padding: 14px; margin: 10px 0; min-width: 0; grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; font-size: 13px; }
+.workflow-grid p { margin: 0; line-height: 1.6; color: var(--muted); }
+.workflow-grid > button { justify-self: start; }
+.workflow-grid pre { max-height: 300px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; }
+.workflow-actions, .workflow-check { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.workflow-check input { width: auto; height: auto; }
+.review-panel { margin: 12px 0; }
+.file-change { border: 1px solid var(--line); padding: 10px; border-radius: 8px; }
+.file-change[open] summary { margin-bottom: 10px; }
+.workflow-grid .error-text { color: var(--danger); }

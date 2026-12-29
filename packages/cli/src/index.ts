@@ -15,7 +15,7 @@ import {
   type RunEvent,
 } from '@joymind/core';
 import { getProviderDefinition, probeTools, providerCatalog } from '@joymind/providers';
-import { backupDatabase, restoreDatabase, createJoymindRuntime } from '@joymind/runtime';
+import { reviewRun, backupDatabase, restoreDatabase, createJoymindRuntime } from '@joymind/runtime';
 import { cliMessages, localeFromArguments, localizedStatus } from './i18n.js';
 
 interface GlobalOptions {
@@ -235,6 +235,14 @@ runs
   );
 
 runs
+  .command('review')
+  .description(locale === 'zh-CN' ? '审阅已结束任务的文件差异、命令与待核对项' : 'Review file changes, commands and follow-up for a finished run')
+  .argument('<runId>')
+  .action(async (id: string) =>
+    withRuntime(async ctx => print(await reviewRun(ctx, id), program.opts<GlobalOptions>().json)),
+  );
+
+runs
   .command('cancel')
   .argument('<runId>')
   .action(async (runId: string) =>
@@ -264,7 +272,9 @@ program
   .argument('<id>')
   .action(async (id: string) =>
     withRuntime(async ({ store }) => {
-      print(store.readOutput(id), program.opts<GlobalOptions>().json);
+      const output = store.readOutput(id);
+      if (output.artifact.kind.startsWith('output/checkpoint/')) throw new Error('Private checkpoint');
+      print(output, program.opts<GlobalOptions>().json);
     }),
   );
 program

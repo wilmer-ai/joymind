@@ -136,6 +136,13 @@ Super Agent 必须复用 Run、Tool、Policy、Event、Budget 和 Artifact。父
 6. 应用重启后恢复会话，并提示中断步骤的处理方式。
 7. 用户在设置中切换 Provider 和模型，而不改变现有工具配置。
 
+### 4.2.1 单 Agent 的计划、引用、撤回与交付
+
+- **只读计划与澄清（N01）**　桌面选择 `planner` 后，宿主只开放 `fs.list`、`fs.read` 和 `fs.search`。模型单独返回 `ASK:` 开头的问题时，记录 `input.requested` 并进入 `waiting_for_input`。回答必须匹配当前问题，暂停后仍需回答，重启恢复重新分配请求 ID。用户可调整步骤、工作范围和验收条件。确认后在同一工作区和会话中新建任务，携带原目标与澄清记录，强制使用 Ask 模式，不继承写入授权。工作范围是任务说明，文件与命令仍受宿主权限和逐次审批约束。
+- **显式上下文（N03）**　允许选择工作区内的相对文件或目录，按需加入根目录和所选路径沿途的 `AGENTS.md`。文件搜索和引用尊重嵌套 `.gitignore`。附件跳过敏感路径、符号链接、二进制与过大文件，单次最多 32 个文本文件且总计不超过 32 KiB。显示预览、跳过数和估算 Token，启动时按工作区、选择和实际发送内容重验摘要。文件内容作为不可信输入，不能更改权限或授权执行。
+- **文件检查点（N02）**　内置工具新建、替换、删除不超过 1 MiB 的普通 UTF-8 文件时，在受管存储保留原文和校验信息。可能含已知凭据的原文跳过保存。仅把执行成功的变更关联到可撤回记录。连续修改合并为首份原文到最后一次写入的差异，链条断开或当前内容、路径、权限、备份校验发生冲突时停止。仅允许终态逐文件确认，成功记录 `workspace.restored`。删除任务历史时一并清理检查点。备份中可能包含项目原文。
+- **交付审阅（N07）**　桌面审阅和 CLI `runs review` 读取任务记录，显示文件差异、实际命令及退出码、产物、失败与未核对项。以当前 Git HEAD 与首次改动前的内容对照，缺少依据时标明来源待核对。支持复制摘要与 PR 草稿。Shell、目录递归删除、网络和其他外部副作用不支持统一撤回。审阅不自动提交、推送或创建 PR。
+
 ### 4.3 P1 扩展场景
 
 - 安装并启用一个本地 MCP Server。
@@ -970,6 +977,7 @@ joymind providers probe <provider> [model]
 joymind runs list
 joymind runs show <run-id>
 joymind runs events <run-id>
+joymind runs review <run-id>
 joymind runs cancel <run-id>
 joymind providers list
 joymind tools list

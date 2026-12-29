@@ -108,12 +108,27 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 | 编号 | 状态 | 交付与未完成项 |
 | --- | --- | --- |
 | R14、R18 | in_progress | [联合预检和签收](./evals/README.md#三组联合签收)验证指定模型、真实分组、写后回读、拒绝、取消、鉴权和脱敏。缺少三组凭据和模型 ID 时在发起请求前终止。三组各需 4/4，第 2～4 项真实证据与完整 P0 尚待签收 |
-| E01 | in_progress | Windows 和 macOS 分开触发并复用 [相同检查](./.github/workflows/verify.yml)，允许手动重跑和选择 macOS 架构。工作流静态校验通过，托管结果以当次作业为准 |
+| E01 | done | Windows 和 macOS 分开触发并复用 [相同检查](./.github/workflows/verify.yml)，允许手动重跑和选择 macOS 架构。工作流静态校验与两个托管平台复验通过 |
 | E02 | in_progress | `pnpm github:check` 验证 SSH 推送预检成功，gh 当前为 willmove 且无仓库写权限。需要 wilmer-ai 的 CLI 登录和 Actions 写权限后验收手动重跑 |
 | E03 | in_progress | [NSIS 签名流程](./.github/workflows/windows-installer.yml)支持手动强制签名，校验候选安装器和安装后 EXE。PowerShell 合成签名策略 5 项通过，缺实际证书、密码和指纹 |
 | E04 | done | SQLite 将新会话、Run 归属和首次事件纳入一次事务。回滚、并发归属和持久化验证通过。常规开发机执行原性能断言，托管机另记观察值 |
 
 本机 macOS arm64、Node 22.24、pnpm 11.22。构建、lint、类型检查、139 项单元及集成、13 项 E2E、发布检查、26/26 本地评测及 actionlint 通过。`JOYMIND_PERF=1` 下冷启动、即时反馈、持久化确认、事件可见 P95 依次为 582、15、26、41 ms。取消 UI 和 CLI 分别为 4.3、43 ms。
+
+第四批提交 [`e3dca9a`](https://github.com/wilmer-ai/joymind/commit/e3dca9a87929d4482cb56a8fc8b945064cfde1ae) 已通过 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52443908787)、[macOS CI](https://github.com/wilmer-ai/joymind/actions/runs/52443908784) 和 [Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52443908774)。Windows 源码持久化确认 P95 为 83、93 ms，安装版为 75 ms。托管 macOS 独立复跑反馈、持久化确认和事件可见 P95 为 136、136、418 ms，仍高于开发机目标。托管环境单独记录观察值。未签名候选版的通过结果不计作 E03 签收。
+
+#### 第五批 · N01、N02、N03、N07 · 2026-12-29
+
+| 编号 | 状态 | 交付和验证 |
+| --- | --- | --- |
+| N01 | done | [计划和澄清](./packages/core/src/runtime.ts)只开放三项读取工具。已验证伪造写入和命令被拒绝、过期回答无效、暂停与重启后继续问答。桌面确认编辑后的步骤、范围和验收条件，重新审批后执行 |
+| N02 | done | [检查点与恢复](./packages/tools/src/fs.ts)覆盖新建、替换、删除、连续写入、重启后逐文件撤回。已验证用户原有修改保留、事后编辑阻断、重复请求拒绝、已知敏感原文不保存。目录和 Shell 不承诺撤回 |
+| N03 | done | [显式引用](./packages/tools/src/project.ts)支持相对路径、文件和目录选择、可选项目指令、预览与估算、启动重验。嵌套忽略规则、敏感文件、越界、二进制和超限测试通过。新增 `ignore@7.0.14`（MIT），更新许可清单 |
+| N07 | done | [交付审阅](./packages/runtime/src/review.ts)与 [桌面组件](./packages/app/src/Workflow.tsx)展示逐文件差异、Git 对照、实际命令和退出码、外置产物及待核对项。桌面提供变更摘要与 PR 草稿复制，CLI 支持 `runs review`。无自动 Git 写入或外部发送 |
+
+[运行时回归](./packages/runtime/src/workflow.test.ts)与 [Electron 端到端](./packages/e2e/tests/history.spec.ts)覆盖预览失效、澄清、确认、审批、写入、审阅、PR 文案和还原。复制测试使用隔离的剪贴板替身。第五批不改变 R14、R18、E02、E03 的外部验收条件。
+
+本机 macOS arm64、Node 22.24、pnpm 11.22。冻结锁文件安装、构建、lint、10 包类型检查、发布文件与工作流静态检查通过。149 项单元和集成测试、14 项 E2E、26/26 本地评测通过，p0-v2 指纹匹配且强约束全过。`JOYMIND_PERF=1` 下冷启动、即时反馈、持久化确认、事件可见 P95 依次为 595、16、23、39 ms，取消界面和 CLI 分别为 2.4、51 ms。安装验收要求 14 次带 CLI 的已安装应用启动及新旧版本各两次启动。
 
 ### 当前实施状态
 

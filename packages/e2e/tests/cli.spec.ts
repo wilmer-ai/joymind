@@ -66,9 +66,13 @@ test('CLI blocks unapproved writes and executes an approved real workspace task'
 
   const history = await execute(['runs', 'list', '--db', db, '--json']);
   expect(history.code).toBe(0);
-  const runs = JSON.parse(history.stdout) as Array<{ status: string }>;
+  const runs = JSON.parse(history.stdout) as Array<{ id: string; status: string }>;
   expect(runs).toHaveLength(2);
-  expect(runs.some((run) => run.status === 'completed')).toBe(true);
+  const completed = runs.find(run => run.status === 'completed')!;
+  expect(completed).toBeTruthy();
+  const review = await execute(['runs','review',completed.id,'--db',db,'--json']);
+  expect(review.code, review.stderr).toBe(0);
+  expect(JSON.parse(review.stdout).files).toMatchObject([{path:'result.txt', state:'ready', action:'created'}]);
 });
 
 test('CLI exposes the extended provider catalog and English runtime output', async () => {

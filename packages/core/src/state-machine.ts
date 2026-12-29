@@ -6,8 +6,8 @@ const transitions: Record<RunStatus, readonly RunStatus[]> = {
   running: ['waiting_for_approval', 'waiting_for_input', 'paused', 'completed', 'failed', 'cancelled', 'interrupted'],
   waiting_for_approval: ['running', 'paused', 'cancelled', 'failed', 'interrupted'],
   waiting_for_input: ['running', 'paused', 'cancelled', 'failed', 'interrupted'],
-  paused: ['running', 'cancelled', 'failed', 'interrupted'],
-  completed: [], failed: [], cancelled: [], interrupted: ['running', 'cancelled'],
+  paused: ['running', 'waiting_for_input', 'cancelled', 'failed', 'interrupted'],
+  completed: [], failed: [], cancelled: [], interrupted: ['running', 'waiting_for_input', 'cancelled'],
 };
 
 export function assertTransition(from: RunStatus, to: RunStatus): void {

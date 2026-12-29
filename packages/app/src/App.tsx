@@ -9,6 +9,7 @@ import { deriveRunView, formatJson, toolOutput, writeDiff } from './run-view';
 import type { ApprovalView, ToolView } from './run-view';
 import { appReducer, initialAppState } from './state';
 import type { RunState } from './state';
+import { Clarification, PlanEditor, ProjectFiles, ReviewPanel, type Execution, type Reference } from './Workflow';
 import { SettingsDialog } from './SettingsDialog';
 
 const terminalStatuses: RunStatus[] = ['completed', 'failed', 'cancelled'];
@@ -443,6 +444,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     model: scriptedDefinition.defaultModel,
     permissionMode: 'ask',
   });
+  const [reference, setReference] = useState<Reference>();
+  const [referenceVersion, setReferenceVersion] = useState(0);
+  const planning = agent === 'planner';
+  useEffect(() => setReference(undefined), [form.workspacePath]);
   const [startingGoal, setStartingGoal] = useState('');
   const starting = startingGoal.length > 0;
   const [selecting, setSelecting] = useState(false);
@@ -650,33 +655,45 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     }
   }
 
-  async function startRun(event?: FormEvent) {
+  async function startRun(event?: FormEvent, execution?: Execution) {
     event?.preventDefault();
-    if (starting || responsesOnly || !form.workspacePath.trim() || !form.goal.trim() || !form.model.trim()) return;
+    const goal = execution?.text ?? form.goal.trim();
+    const root = execution ? navigation.workspaces.find(w => w.id === selectedRun?.snapshot?.workspaceId)?.rootPath : form.workspacePath.trim();
+    if (!root) { setGlobalError(t.workflow.chooseRoot); return; }
+    if (starting || responsesOnly || !goal || !form.model.trim() || (!execution && reference === null)) return;
     if (needsConfiguration) {
       setGlobalError(t.setupHint);
       setSettingsOpen(true);
       return;
     }
-    if (form.permissionMode === 'autonomous' && !delegated) return;
+    if (!planning && !execution && form.permissionMode === 'autonomous' && !delegated) return;
     setDelegated(false);
-    setStartingGoal(form.goal.trim());
+    setStartingGoal(goal);
     setGlobalError('');
     try {
       const snapshot = await bridge.startRun({
         ...form,
-        agent,
+        agent: execution ? 'coding-assistant' : agent,
         budget,
-        delegated,
-        ...(sessionId ? { sessionId } : {}),
-        workspacePath: form.workspacePath.trim(),
-        goal: form.goal.trim(),
+        permissionMode: execution || planning ? 'ask' : form.permissionMode,
+        delegated: !planning && !execution && delegated,
+        ...(execution ? { sessionId: execution.session, plan: { id: execution.id, scope: execution.scope, criteria: execution.criteria } }
+          : { ...(sessionId ? { sessionId } : {}), ...(reference ? { reference } : {}) }),
+        workspacePath: root,
+        goal,
         model: form.model.trim(),
       });
       dispatch({ type: 'snapshot', snapshot });
       if (folder && folder !== snapshot.workspaceId) setFolder(snapshot.workspaceId);
       dispatch({ type: 'select', runId: snapshot.id });
-      setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
+      if (!execution) {
+        setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
+        if (reference) { setReference(undefined); setReferenceVersion(n => n + 1); }
+      } else {
+        setAgent('coding-assistant');
+        setSessionId(execution.session);
+        setForm(f => ({ ...f, workspacePath: root, permissionMode: 'ask' }));
+      }
       void refreshHistory();
     } catch (cause) {
       setGlobalError(errorMessage(cause, t.operationFailed));
@@ -856,6 +873,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         <form className="composer" onSubmit={(event) => void startRun(event)}>
           <div className="composer-title">
             <span className="eyebrow">{t.newRun}</span>
+            <button type="button" className="button secondary plan-toggle" aria-pressed={planning}
+              onClick={() => { setDelegated(false); setAgent(planning ? 'coding-assistant' : 'planner'); }}>
+              {t.workflow.planOnly}
+            </button>
             <span className="privacy-label">{definition.name}</span>
           </div>
           <details className="run-config">
@@ -868,6 +889,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 Agent
                 <select aria-label="Agent" value={agent} onChange={(e) => setAgent(e.target.value)}>
                   <option value="coding-assistant">Coding Assistant</option>
+                  <option value="planner">{t.workflow.planOnly}</option>
                   <option value="reviewer">{zh ? '只读审查员' : 'Read-only reviewer'}</option>
                 </select>
               </label>
@@ -895,7 +917,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 sessionId || (zh ? '新会话' : 'New session'),
                 form.provider,
                 form.model,
-                agent === 'reviewer' ? 'fs.read · fs.list · fs.search' : form.permissionMode,
+                agent !== 'coding-assistant' ? 'fs.read · fs.list · fs.search' : form.permissionMode,
               ].join(' / ')}
             </p>
           </details>
@@ -965,7 +987,8 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <span>{t.permissionMode}</span>
                 <select
                   aria-label={t.permissionMode}
-                  value={form.permissionMode}
+                  disabled={planning}
+                  value={planning ? 'ask' : form.permissionMode}
                   onChange={(event) => {
                     setDelegated(false);
                     setForm((previous) => ({ ...previous, permissionMode: event.target.value as Preferences['permissionMode'] }));
@@ -978,10 +1001,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                   ))}
                 </select>
               </label>
-              <span className="muted small">{t.permissionHints[form.permissionMode]}</span>
+              <span className="muted small">{planning ? (t.workflow.planModeHint) : t.permissionHints[form.permissionMode]}</span>
             </div>
           </div>
-          {form.permissionMode === 'autonomous' && (
+          {!planning && form.permissionMode === 'autonomous' && (
             <label className="notice autonomous-notice">
               <input type="checkbox" checked={delegated} onChange={(e) => setDelegated(e.target.checked)} />
               {t.autonomousWarning}
@@ -995,6 +1018,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               </button>
             </div>
           )}
+          <ProjectFiles key={form.workspacePath + ':' + referenceVersion} root={form.workspacePath.trim()} bridge={bridge} zh={zh} change={setReference} />
           <label className="goal-field">
             <span>{t.goal}</span>
             <textarea
@@ -1023,13 +1047,14 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               disabled={
                 responsesOnly ||
                 starting ||
-                (form.permissionMode === 'autonomous' && !delegated) ||
+                reference === null ||
+                (!planning && form.permissionMode === 'autonomous' && !delegated) ||
                 !form.workspacePath.trim() ||
                 !form.goal.trim() ||
                 !form.model.trim()
               }
             >
-              {starting ? t.starting : t.start}
+              {starting ? t.starting : planning ? (t.workflow.createPlan) : t.start}
             </button>
           </div>
         </form>
@@ -1094,6 +1119,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               </button>
             )}
           </div>
+        )}
+        {!starting && selectedRun?.snapshot && (
+          <RunWorkflow key={selectedRun.snapshot.id} run={selectedRun} bridge={bridge} zh={zh} busy={!!pendingCommand}
+            submit={execution => void startRun(undefined, execution)} command={cmd => void sendCommand(cmd)} />
         )}
         {report && (
           <section className="panel">
@@ -1177,4 +1206,22 @@ function MissingBridge() {
       <p>{t.desktopRequiredHint}</p>
     </>
   );
+}
+
+function RunWorkflow({ run, zh, bridge, busy, submit, command }: {
+  run: RunState; zh: boolean; bridge: JoymindBridge; busy: boolean;
+  submit: (execution: Execution) => void; command: (cmd: RunCommand) => void;
+}) {
+  const snapshot = run.snapshot!;
+  const request = run.events.findLast(e => e.type === 'input.requested')?.payload as { requestId:string; question:string } | undefined;
+  const result = run.events.findLast(e => e.type === 'run.completed')?.payload as { content:string } | undefined;
+  return <>
+    {snapshot.status === 'waiting_for_input' && request &&
+      <Clarification key={request.requestId} zh={zh} question={request.question} busy={busy}
+        submit={answer => command({ type: 'answer', commandId: newCommandId(), requestId: request.requestId, answer })} />}
+    {snapshot.agentDefinitionId === 'planner' && snapshot.status === 'completed' && result &&
+      <PlanEditor zh={zh} proposal={result.content}
+        submit={(text,scope,criteria) => submit({ id: snapshot.id, session: snapshot.sessionId, text, scope, criteria })} />}
+    {terminalStatuses.includes(snapshot.status) && <ReviewPanel id={snapshot.id} bridge={bridge} zh={zh} />}
+  </>;
 }

@@ -15,6 +15,7 @@ import type {
   AgentRuntime,
   Approval,
   Budget,
+  FileCheckpoint,
   ModelMessage,
   ModelProvider,
   ModelToolCall,
@@ -29,6 +30,7 @@ import type {
 } from './types.js';
 
 interface ActiveRun {
+  question?: { requestId: string; question: string };
   agent: StartRunRequest['agent'];
   decisions: string[];
   previews: Map<string, { preview: unknown; version: string; expires: number }>;
@@ -51,6 +53,7 @@ interface ActiveRun {
 }
 
 interface RestoredRun {
+  question?: { requestId: string; question: string };
   agent: StartRunRequest['agent'];
   messages: ModelMessage[];
 }
@@ -59,6 +62,12 @@ export interface RuntimeOptions {
   store: RunStore;
   providers: Record<string, ModelProvider>;
   tools: ToolDefinition[];
+}
+
+function restrictPlanning(agent: StartRunRequest['agent']) {
+  if (agent.metadata.id !== 'planner') return;
+  agent.spec.tools.allow = agent.spec.tools.allow.filter(name => ['fs.read', 'fs.search', 'fs.list'].includes(name));
+  agent.spec.permissions.mode = 'ask';
 }
 
 export class DefaultAgentRuntime implements AgentRuntime {
@@ -72,6 +81,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
   protectCredential(value: string) {
     if (value.length >= 8) this.secrets.add(value);
   }
+  protectText(text: string) {
+    return this.sanitize(text);
+  }
+
   private sanitize<T>(value: T) {
     return redact(value, this.secrets);
   }
@@ -90,6 +103,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
 
   async start(request: StartRunRequest): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
+    restrictPlanning(agent);
     const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
     const provider = this.options.providers[agent.spec.model.provider];
@@ -126,9 +140,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
       createdAt: now,
       updatedAt: now,
     };
+    const reference = request.reference ? this.sanitize(request.reference) : '';
     const initial: NewRunEvent[] = [
       { type: 'run.started', actor: 'system', payload: { goal, agent } },
-      { type: 'message.user', actor: 'user', payload: { content: goal } },
+      { type: 'message.user', actor: 'user', payload: { content: goal, ...(reference ? { reference } : {}) } },
     ];
     if (store.startOwnedRun) {
       assertTransition(run.status, 'running');
@@ -142,7 +157,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       decisions: [],
       messages: [
         { role: 'system', content: agent.spec.prompt.template },
-        { role: 'user', content: history + goal },
+        { role: 'user', content: history + reference + goal },
       ],
       previews: new Map(),
       grants: new Map(),
@@ -312,6 +327,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
           const restored = run.status === 'interrupted' ? await this.prepareRestore(runId) : undefined;
           if (restored && this.options.store.claim && !this.options.store.claim(runId, run.version))
             throw new Error('Another executor owns this run');
+          const question = active?.question ?? restored?.question;
+          if (question) {
+            await this.commit(runId, { status: 'waiting_for_input' }, [{ type: 'input.requested', actor: 'agent', payload: question }], command);
+            if (restored) {
+              this.restoreAndLaunch(runId, restored);
+              this.watch(run);
+            }
+            break;
+          }
           await this.commit(runId, { status: 'running' }, [{ type: 'run.resumed', actor: 'user', payload: {} }], command);
           active?.wake();
           if (restored) {
@@ -388,14 +412,18 @@ export class DefaultAgentRuntime implements AgentRuntime {
           break;
         }
         case 'answer':
-          active?.messages.push({ role: 'user', content: command.answer });
+          if (run.status !== 'waiting_for_input' || !active?.question || command.requestId !== active.question.requestId || !command.answer.trim())
+            throw new JoymindError({ code: 'conflict', message: 'Question is not pending', retryable: false });
           await this.commit(
             runId,
             { status: 'running' },
             [{ type: 'message.user', actor: 'user', payload: { content: command.answer, requestId: command.requestId } }],
             command,
           );
-          active?.wake();
+          delete active.question;
+          active.messages.push({ role: 'user', content: command.answer });
+          active.wake();
+          this.launchFromActive(runId);
           break;
       }
       return this.get(runId);
@@ -461,6 +489,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async recoveryEvents(id: string) {
     const needed = new Set([
       'run.started',
+      'input.requested',
       'message.user',
       'message.assistant.completed',
       'tool.requested',
@@ -487,6 +516,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const agent = (started?.payload as { agent?: StartRunRequest['agent'] } | undefined)?.agent;
     if (!agent)
       throw new JoymindError({ code: 'conflict', message: 'Cannot resume a run without run.started; start a new run', retryable: false });
+    restrictPlanning(agent);
     const toolCallIds = new Set<string>();
     const finished = new Set<string>();
     for (const event of events) {
@@ -509,7 +539,10 @@ export class DefaultAgentRuntime implements AgentRuntime {
     }
     const messages: ModelMessage[] = [{ role: 'system', content: agent.spec.prompt.template }];
     for (const event of events) {
-      if (event.type === 'message.user') messages.push({ role: 'user', content: (event.payload as { content: string }).content });
+      if (event.type === 'message.user') {
+        const { content, reference } = event.payload as { content: string; reference?: string };
+        messages.push({ role: 'user', content: (reference ?? '') + content });
+      }
       if (event.type === 'message.assistant.completed') {
         const payload = event.payload as { content: string; toolCalls?: ModelToolCall[] };
         messages.push({ role: 'assistant', content: payload.content, ...(payload.toolCalls ? { toolCalls: payload.toolCalls } : {}) });
@@ -523,12 +556,18 @@ export class DefaultAgentRuntime implements AgentRuntime {
         });
       }
     }
+    const lastInput = events.findLast(e => e.type === 'input.requested' || e.type === 'message.user');
+    if (lastInput?.type === 'input.requested' && agent.metadata.id === 'planner') {
+      const { question } = lastInput.payload as { question: string };
+      return { agent, messages, question: { question, requestId: randomUUID() } };
+    }
     return { agent, messages };
   }
 
   private restoreAndLaunch(runId: string, restored: RestoredRun): void {
     this.active.set(runId, {
       agent: restored.agent,
+      ...(restored.question ? { question: restored.question } : {}),
       decisions: [],
       messages: restored.messages,
       previews: new Map(),
@@ -543,7 +582,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       wake: () => undefined,
       executing: false,
     });
-    this.launch(runId, restored.agent);
+    if (!restored.question) this.launch(runId, restored.agent);
   }
 
   private watch(run: RunSnapshot) {
@@ -640,7 +679,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (!provider) throw new JoymindError({ code: 'configuration_error', message: 'Provider unavailable', retryable: false });
     while (true) {
       const run = await this.get(runId);
-      if (isTerminal(run.status) || run.status === 'interrupted' || run.status === 'waiting_for_approval') return;
+      if (isTerminal(run.status) || run.status === 'interrupted' || run.status === 'waiting_for_input' || run.status === 'waiting_for_approval') return;
       if (run.status === 'paused') {
         await this.wait(active);
         continue;
@@ -794,6 +833,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
       )
         throw new JoymindError({ code: 'invalid_stream', message: 'Unexpected model stop reason: ' + reason, retryable: false });
       if (calls.length === 0) {
+        const question = agent.metadata.id === 'planner' && /^\s*ASK[:：]\s*(.+)/is.exec(text)?.[1]?.trim();
+        if (question) {
+          active.question = { requestId: randomUUID(), question };
+          await this.commit(runId, { status: 'waiting_for_input' }, [{ type: 'input.requested', actor: 'agent', payload: active.question }]);
+          return;
+        }
         await this.commit(runId, { status: 'completed', finishedAt: new Date().toISOString(), finishReason: 'Agent completed response' }, [
           { type: 'run.completed', actor: 'system', payload: { content: text } },
         ]);
@@ -990,12 +1035,19 @@ export class DefaultAgentRuntime implements AgentRuntime {
             ]);
         });
       };
+      let checkpoint: (FileCheckpoint & { artifactId: string }) | undefined;
       let result = this.sanitize(
         await this.tools.execute(
           { ...call, runId },
           {
             ...context,
             onOutput,
+            checkpoint: async (point, original) => {
+              const store = this.options.store;
+              if (!store.saveOutput || this.sanitize(original) !== original || this.sanitize(point.path) !== point.path) return;
+              const artifact = await store.saveOutput(runId, 'checkpoint/' + call.id, original);
+              checkpoint = { ...point, artifactId: artifact.id };
+            },
             expectedPreview: preview,
             ...(approved && bound ? { validUntil: bound.expires } : rule === 'file-grant' ? { validUntil: grantUntil } : {}),
             approved: true,
@@ -1043,7 +1095,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
         {
           type: result.status === 'success' ? 'tool.completed' : 'tool.failed',
           actor: 'tool',
-          payload: { toolCallId: call.id, name: call.name, result },
+          payload: { toolCallId: call.id, name: call.name, result, ...(checkpoint && result.status === 'success' ? { checkpoint } : {}) },
         },
       ]);
       await this.options.store.upsertToolCall({

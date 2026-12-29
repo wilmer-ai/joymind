@@ -88,6 +88,10 @@ test('pausing an approval keeps the shell blocked and preserves both output stre
     await expect(tool.locator('.stream-output.error-text')).toContainText('stderr · err-line');
     await expect(tool.locator('p.error-text')).toHaveText('Command exited with code 7');
     await expect(tool.getByText('exit 7', { exact: true })).toBeVisible();
+    await win.getByRole('button', { name: 'Review changes' }).click();
+    await expect(win.locator('.review-text')).toContainText('exit 7');
+    await expect(win.locator('.review-text')).toContainText('executed.txt');
+    await expect(win.locator('.file-change')).toHaveCount(0);
     expect(await readFile(marker, 'utf8')).toBe('once');
   } finally {
     await app.close();
@@ -202,6 +206,72 @@ test('opens a 100k-event history at the tail and pages backwards without replayi
     await expect(win.getByText('Older page', { exact: true })).toBeVisible();
     await expect(win.getByText('Latest page', { exact: true })).toHaveCount(1);
     await expect(win.locator('.run-heading .status')).toContainText('Completed');
+  } finally {
+    await app.close();
+  }
+});
+
+test('preview trusted references, clarify a plan, execute with approval and restore one file', async () => {
+  const { dir, launch } = await prepare([
+    [{ type: 'text_delta', text: 'ASK: Which heading?' }],
+    [{ type: 'text_delta', text: 'Update doc.txt using the chosen heading' }],
+    [{ type: 'tool_call', call: { id: 'edit-plan', name: 'fs.write', arguments: { path: 'doc.txt', content: 'New heading' } } }],
+    [{ type: 'text_delta', text: 'Changed the heading' }],
+  ]);
+  await writeFile(join(dir, 'doc.txt'), 'Original draft');
+  await writeFile(join(dir, 'AGENTS.md'), 'Use plain text.');
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    const button = (name: string) => win.getByRole('button', { name, exact: true });
+    await button('Plan only').click();
+    await win.getByText('Project references', { exact: false }).first().click();
+    await win.getByLabel('Reference paths').fill('doc.txt');
+    await win.getByLabel(/Include AGENTS/).check();
+    await win.getByLabel('Goal', { exact: true }).fill('Change the heading');
+    await expect(button('Create plan')).toBeDisabled();
+    await button('Preview references').click();
+    await expect(win.locator('.project-files pre')).toContainText('Use plain text.');
+    await writeFile(join(dir, 'doc.txt'), 'Edited draft');
+    await button('Create plan').click();
+    await expect(win.getByText(/References changed/)).toBeVisible();
+    await button('Preview references').click();
+    await expect(win.locator('.project-files pre')).toContainText('Edited draft');
+    await button('Create plan').click();
+    await win.getByLabel('Clarification').fill('New heading');
+    await button('Answer and continue planning').click();
+    const steps = win.getByLabel('Plan steps');
+    await expect(steps).toHaveValue('Update doc.txt using the chosen heading');
+    await steps.fill('Replace only the heading');
+    await win.getByLabel('Scope', { exact: true }).fill('doc.txt');
+    await win.getByLabel('Acceptance criteria').fill('Contains New heading');
+    await button('Confirm plan and execute').click();
+    const approve = win.getByRole('button', { name: 'Approve this action' });
+    await expect(approve).toBeVisible();
+    expect(await readFile(join(dir, 'doc.txt'), 'utf8')).toBe('Edited draft');
+    await approve.click();
+    await expect(win.getByText('Changed the heading', { exact: true })).toBeVisible();
+    await expect(win.locator('.run-heading h2')).toContainText('Replace only the heading');
+    await expect(win.locator('.run-heading h2')).toContainText('Contains New heading');
+    await button('Review changes').click();
+    await win.locator('.file-change summary').click();
+    await expect(win.locator('.file-change pre')).toContainText('-Edited draft');
+    await win.evaluate(() => {
+      Object.defineProperty(navigator, 'clipboard', {
+        value: {
+          writeText: async (text: string) => {
+            document.body.dataset.copied = text;
+          },
+        },
+      });
+    });
+    await button('Copy PR draft').click();
+    expect(await win.locator('body').getAttribute('data-copied')).toContain('## Changes');
+    await expect(win.getByText('Copied', { exact: true })).toBeVisible();
+    await button('Restore file').click();
+    await button('Confirm restore').click();
+    await expect(win.locator('.file-change summary')).toContainText('restored');
+    expect(await readFile(join(dir, 'doc.txt'), 'utf8')).toBe('Edited draft');
   } finally {
     await app.close();
   }

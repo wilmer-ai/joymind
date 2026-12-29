@@ -10,3 +10,5 @@ export function executeTool(definitions: ToolDefinition[], request: ToolCallRequ
 export function createBuiltinTools(): ToolDefinition[] {
   return [...createFileTools(), createShellTool()];
 }
+export { projectContext } from './project.js';
+export { checkpointDiff, restoreCheckpoint } from './fs.js';

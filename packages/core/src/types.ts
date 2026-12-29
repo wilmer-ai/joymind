@@ -75,6 +75,25 @@ export interface RunSnapshot {
   error?: NormalizedError;
 }
 
+export interface ProjectPreview {
+  content: string; digest: string; files: string[]; skipped: number; tokens: number;
+}
+export interface RunReview {
+  goal: string;
+  status: RunStatus;
+  files: {
+    id: string;
+    path: string;
+    action: 'created' | 'changed' | 'deleted';
+    origin: 'clean' | 'prior' | 'unknown';
+    state: 'ready' | 'conflict' | 'restored' | 'unavailable' | 'unchanged';
+    diff: string;
+  }[];
+  commands: { command: string; exitCode: number | null }[];
+  outputs: string[];
+  outstanding: string[];
+}
+
 export interface RunEvent<T = unknown> {
   id: string;
   runId: string;
@@ -136,6 +155,7 @@ export type RunCommand = { commandId: string } & (
 );
 
 export interface StartRunRequest {
+  reference?: string;
   workspacePath: string;
   workspaceId?: string;
   sessionId?: string;
@@ -205,7 +225,15 @@ export interface ToolCallRequest {
   name: string;
   arguments: unknown;
 }
+export interface FileCheckpoint {
+  path: string;
+  before: string | null;
+  after: string | null;
+  afterMode: number | null;
+  mode: number;
+}
 export interface ToolContext {
+  checkpoint?: (metadata: FileCheckpoint, original: string) => Promise<void>;
   workspacePath: string;
   signal: AbortSignal;
   expectedPreview?: unknown;

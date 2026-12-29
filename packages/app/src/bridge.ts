@@ -1,5 +1,7 @@
 import type {
   Artifact,
+  RunReview,
+  ProjectPreview,
   Budget,
   Workspace,
   Session,
@@ -45,6 +47,8 @@ export interface Preferences {
 }
 
 export interface StartRunInput {
+  reference?: { sources: string[]; instructions: boolean; digest: string };
+  plan?: { id: string; scope: string; criteria: string };
   delegated?: boolean;
   agent?: string;
   budget?: Budget;
@@ -79,6 +83,10 @@ export interface RunSubscriptionError {
 export type Unsubscribe = () => void;
 
 export interface JoymindBridge {
+  projectPick(workspacePath: string, folder: boolean): Promise<string[]>;
+  projectPreview(input: { workspacePath: string; sources: string[]; instructions: boolean }): Promise<ProjectPreview>;
+  review(id: string): Promise<RunReview>;
+  undoFile(id: string, artifactId: string): Promise<RunReview>;
   navigation(): Promise<{ workspaces: Workspace[]; sessions: Session[] }>;
   tail(runId: string, before?: number): Promise<RunEvent[]>;
   report(id?: string): Promise<RunReport>;

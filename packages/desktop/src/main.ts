@@ -1,9 +1,9 @@
 import { writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join, relative, isAbsolute, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, shell } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
-import { agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
+import { planningAgent, agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
 import type { RunCommand } from '@joymind/core';
 import {
   createModelProvider,
@@ -18,6 +18,7 @@ import type { RemoteProviderId } from '@joymind/providers';
 import { z } from 'zod';
 import {
   channels,
+  projectPreviewSchema,
   historyTargetSchema,
   commandSchema,
   connectionTestSchema,
@@ -36,6 +37,7 @@ import { applicationMenuTemplate } from './menu.js';
 import type { MenuLocale } from './menu.js';
 import { PreferencesStore } from './preferences-store.js';
 import { ProviderSecretStore } from './secret-store.js';
+import { projectContext, reviewRun, undoFile } from '@joymind/runtime';
 import type { JoymindRuntimeContext } from '@joymind/runtime';
 
 type SecretProvider = RemoteProviderId;
@@ -250,14 +252,66 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
   handle(channels.tail, getRunSchema.extend({ before: z.number().int().positive().optional() }), async (_, input) =>
     store.tail(input.runId, input.before),
   );
-  handle(channels.output, z.string().uuid(), async (_, id) => store.readOutput(id));
+  handle(channels.output, z.string().uuid(), async (_, id) => {
+    const output = store.readOutput(id);
+    if (output.artifact.kind.startsWith('output/checkpoint/')) throw new Error('Private checkpoint');
+    return output;
+  });
+  handle(channels.review, z.string().uuid(), async (_, id) => reviewRun(runtimeContext, id));
+  handle(channels.undoFile, z.object({ id: z.string().uuid(), artifactId: z.string().uuid() }).strict(), async (_, input) => {
+    await undoFile(runtimeContext, input.id, input.artifactId);
+    return reviewRun(runtimeContext, input.id);
+  });
+  handle(channels.projectPick, z.object({ workspacePath: z.string().trim().min(1).max(4096), folder: z.boolean() }).strict(), async (_, input) => {
+    const result = await dialog.showOpenDialog({
+      defaultPath: input.workspacePath, properties: [input.folder ? 'openDirectory' : 'openFile', 'multiSelections'],
+    });
+    return result.filePaths.map(file => {
+      const name = relative(input.workspacePath, file) || '.';
+      if (isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw new Error('Select a file in this workspace');
+      return name;
+    });
+  });
+  handle(channels.projectPreview, projectPreviewSchema, async (_, input) =>
+    projectContext(input.workspacePath, input.sources, input.instructions, s => runtime.protectText(s)));
   handle(channels.report, z.string().uuid().optional(), async (_, id) => runtime.report(id));
   handle(channels.historyPreview, historyTargetSchema, async (_, input) => store.previewHistory(input));
   handle(channels.historyDelete, z.object({ target: historyTargetSchema, revision: z.string().length(64) }).strict(), async (_, input) =>
     store.deleteHistory(input.target, input.revision),
   );
   handle(channels.startRun, startRunSchema, async (_event, input) => {
-    const agent = selectAgent(input.agent);
+    let goal = input.goal;
+    let planContext = '';
+    if (input.plan) {
+      const plan = await store.getRun(input.plan.id);
+      const workspace = await store.getWorkspace(plan.workspaceId);
+      if (plan.agentDefinitionId !== 'planner' || plan.status !== 'completed' || plan.sessionId !== input.sessionId ||
+          resolve(input.workspacePath) !== workspace.rootPath) throw new Error('Choose a completed plan in the same session');
+      const clarifications: string[] = [];
+      let cursor = 0;
+      while (true) {
+        const events = await store.listEvents(plan.id, cursor, 200);
+        for (const event of events) {
+          cursor = event.seq;
+          if (event.type === 'message.user') {
+            const payload = event.payload as { requestId?: string; content: string };
+            if (payload.requestId) clarifications.push(payload.content);
+          }
+        }
+        if (events.length < 200) break;
+      }
+      planContext = 'Confirmed plan context (no inherited permissions)\n' +
+        JSON.stringify({ planId: plan.id, originalGoal: plan.goal, clarifications }) + '\n';
+      goal = [input.goal, (activeLocale === 'zh-CN' ? '工作范围 ' : 'Scope · ') + input.plan.scope,
+        (activeLocale === 'zh-CN' ? '验收条件 ' : 'Acceptance · ') + input.plan.criteria].join('\n');
+    }
+    let reference: string | undefined;
+    if (input.reference) {
+      const preview = await projectContext(input.workspacePath, input.reference.sources, input.reference.instructions, s => runtime.protectText(s));
+      if (preview.digest !== input.reference.digest) throw new Error('引用已变化，请重新预览 / References changed. Preview again.');
+      reference = preview.content;
+    }
+    const agent = input.agent === 'planner' ? planningAgent() : selectAgent(input.agent);
     if (input.budget) agent.spec.budget = input.budget;
     agent.spec.model = { provider: input.provider, model: input.model };
     agent.spec.permissions.mode = input.permissionMode;
@@ -279,7 +333,8 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     return runtimeContext.runtime.start({
       workspacePath: input.workspacePath,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
-      goal: input.goal,
+      goal,
+      ...(planContext || reference ? { reference: planContext + (reference ?? '') } : {}),
       agent: agentDefinitionSchema.parse(agent),
     });
   });

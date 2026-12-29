@@ -109,6 +109,10 @@ contextBridge.exposeInMainWorld('joymind', {
   navigation: () => ipcRenderer.invoke('joymind:navigation') as Promise<unknown>,
   tail: (runId: string, before?: number) => ipcRenderer.invoke('joymind:run:tail', { runId, before }) as Promise<RunEvent[]>,
   output: (id: string) => ipcRenderer.invoke('joymind:run:output', id) as Promise<unknown>,
+  projectPick: (workspacePath: string, folder: boolean) => ipcRenderer.invoke('joymind:project:pick', { workspacePath, folder }) as Promise<string[]>,
+  projectPreview: (input: unknown) => ipcRenderer.invoke('joymind:project:preview', input) as Promise<unknown>,
+  review: (id: string) => ipcRenderer.invoke('joymind:run:review', id) as Promise<unknown>,
+  undoFile: (id: string, artifactId: string) => ipcRenderer.invoke('joymind:run:undo', { id, artifactId }) as Promise<unknown>,
   report: (id?: string) => ipcRenderer.invoke('joymind:report', id) as Promise<unknown>,
   historyPreview: (target: unknown) => ipcRenderer.invoke('joymind:history:preview', target) as Promise<unknown>,
   historyDelete: (target: unknown, revision: string) =>
