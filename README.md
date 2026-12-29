@@ -4,7 +4,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 项目采用“**核心自控、外围复用**”的路线：自行实现 Agent 循环、任务状态、权限、上下文和恢复机制，复用成熟的模型协议、SQLite 与桌面生态，并为未来的 Super Agent 编排保留统一运行时。
 
-> **当前候选版 0.5.0-rc.1，完整 P0 尚未签收。** 已接入独立 CLI 分发、升级前自动备份和本地回归评测。Windows x64 CI 和 NSIS 安装、重启、升级与卸载已通过。候选安装包未签名，真实 API 验收待完成，详见[发布验收记录](./docs/release-0.5.0-rc.1.md)。已可试用 M3 本地 MCP，第三方扩展宿主和 M4 仍在规划中。
+> **当前候选版 0.5.0-rc.1，完整 P0 尚未签收。** 已接入独立 CLI 分发、升级前自动备份和本地回归评测。Windows x64 CI 和 NSIS 安装、重启、升级与卸载已通过。候选安装包未签名，真实 API 验收待完成，详见[发布验收记录](./docs/release-0.5.0-rc.1.md)。现可试用本地 MCP、隔离扩展、Agent 包、工作区记忆、模板、网页验证与诊断导出。
 
 ## 文档入口
 
@@ -59,9 +59,18 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 执行 `pnpm build` 后可用 `pnpm acceptance:ollama --model qwen2.5:0.5b --port 11434` 验收已有本机模型。该命令在临时工作区检查真实的文件读取、随机编号回传和原文保留。不会安装模型。详见 [MCP 边界](./SPEC.md#15-mcp-支持) 和 [第六批任务](./TASKS.md#当前实施状态)。
 
-### 后续扩展与 Super Agent
+### 扩展、记忆和任务模板
 
-后续计划包括第三方 Extension Host、Supervisor、TaskGraph、并行子 Agent 和写隔离。
+1. 选择工作区，在「设置 → 工作区与扩展」安装 [uppercase.json](./examples/extensions/uppercase.json) 或 [reviewer.json](./examples/extensions/reviewer.json)，检查权限并点击启用。升级、重启后需重新启用。前者提供一个逐次审批的文本工具和一个用于演示的本地大写转换 Provider。后者提供只读文档审阅 Agent。
+2. 在同一页面手动保存项目笔记并设置有效期。展开「模板、记忆与网页验证」，可为本次任务附加记忆或选用只读 Agent 包。已有回复、历史与备份中可能保留被模型引用过的内容。
+3. 在目标中填写例如「检查 {{file}} 的拼写」，保存为模板。再次使用时填写参数，应用到草稿并确认预算和权限。默认回到询问模式，不保存自主委托。
+4. 输入不含查询参数的公开 HTTPS 网址，或留空并选择本地 HTML。可勾选展开折叠内容，通过标签、`#id` 或 `.class` 选择正文，输入预期文本。仅在验证通过且手动勾选后把预览发给模型。页面脚本和外部资源不加载。
+
+### 诊断与恢复
+
+选中任务后在「设置 → 工作区与扩展」导出统计、事件时间线和选定产物的统计信息。也可使用 `joymind diagnose <run-id> <new-file> --events --artifacts <id>`。完整快照含私有内容，请勿作为诊断包分享。使用 `joymind backup <db>` 与 `joymind restore <folder> <new-db>`，或在同一设置页恢复至新路径。核对恢复结果后再通过 `JOYMIND_DB` 指向新库并重启。
+
+下一阶段计划包括 Supervisor、TaskGraph、并行子 Agent 和写隔离。
 
 Super Agent 的既定设计包括：
 

@@ -1,4 +1,5 @@
 import { mkdir, readFile } from 'node:fs/promises';
+import {Extensions} from '@joymind/extensions';
 import { homedir } from 'node:os';
 import { dirname, resolve } from 'node:path';
 import { DefaultAgentRuntime, type ModelProvider } from '@joymind/core';
@@ -65,7 +66,9 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
     });
   }
   const mcp = new McpServer();
-  const runtime = new DefaultAgentRuntime({ store, providers, tools: createBuiltinTools(), extraTools: () => mcp.snapshot() });
+  const extensions=new Extensions(store);
+  const runtime = new DefaultAgentRuntime({ store, providers, extensions, tools: createBuiltinTools(), extraTools: () => mcp.snapshot() });
+  extensions.onInvalidated=(token)=>runtime.invalidateTools(token);
   mcp.onInvalidated = (version, tool) => runtime.invalidateTools(version, tool);
   for (const key of protectedKeys) runtime.protectCredential(key);
   if (options.recover === true) await runtime.recoverInterrupted();
@@ -73,8 +76,9 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
     runtime,
     store,
     providers,
-    mcp,
+    mcp, extensions,
     close: async () => {
+      extensions.close();
       runtime.dispose();
       await mcp.stop();
       await store.close();
@@ -88,3 +92,6 @@ export { AnthropicProvider, OpenAICompatibleProvider, ScriptedProvider, OllamaPr
 export { createBuiltinTools, projectContext, serverSchema, type ServerConfig } from '@joymind/tools';
 export type JoymindRuntimeContext = Awaited<ReturnType<typeof createJoymindRuntime>>;
 export { reviewRun, undoFile } from './review.js';
+export * from './library.js';
+export * from './diagnostics.js';
+export {extensionSchema} from '@joymind/extensions';

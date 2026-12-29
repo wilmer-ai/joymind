@@ -1,10 +1,10 @@
-import { budgetSchema, permissionModeSchema } from '@joymind/core';
+import { selectionSchema,budgetSchema, permissionModeSchema } from '@joymind/core';
 import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
 import { serverSchema } from '@joymind/runtime';
 
 export const channels = {
-  mcp: 'joymind:mcp',
+  library:'joymind:library', data:'joymind:data', inspect:'joymind:inspect', mcp: 'joymind:mcp',
   localModels: 'joymind:local-models',
   background: 'joymind:background',
   taskNotice: 'joymind:notice',
@@ -65,6 +65,8 @@ export const projectPreviewSchema = referenceSchema.extend({ workspacePath: z.st
 export const startRunSchema = z
   .object({
     sessionId: runIdSchema.optional(),
+    pack:selectionSchema.optional(), extensionProvider:selectionSchema.optional(),
+    memoryRevision:z.string().uuid().optional(),pageId:z.string().uuid().optional(),
     delegated: z.boolean().optional(),
     reference: referenceSchema.extend({ digest: z.string().regex(/^[0-9a-f]{64}$/) }).optional(),
     plan: z
@@ -89,6 +91,8 @@ export const startRunSchema = z
       !input.plan || (input.sessionId && input.agent === 'coding-assistant' && input.permissionMode === 'ask' && !input.delegated),
     { message: 'Plan execution needs a new approval scope' },
   )
+  .refine(input=>!(input.pack||input.extensionProvider) || (input.agent==='reviewer' && input.permissionMode==='ask' && !input.delegated && !input.plan && input.provider!=='ollama'),{message:'Select a read-only extension run'})
+  .refine(input=>!input.extensionProvider||input.provider==='scripted',{message:'Choose the local extension separately'})
   .refine((input) => input.agent !== 'planner' || input.permissionMode === 'ask', { message: 'Planning is read-only' })
   .refine((input) => input.permissionMode !== 'autonomous' || input.delegated === true, { message: 'Confirm delegation for this run' });
 

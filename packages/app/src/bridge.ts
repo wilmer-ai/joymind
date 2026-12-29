@@ -56,7 +56,9 @@ export interface Preferences {
   showToolTimeline: boolean;
 }
 
+import type {Library,LibraryRequest,DiagnosticInput,PageInput,PagePreview,Selection} from '@joymind/core';
 export interface StartRunInput {
+  pack?:Selection;extensionProvider?:Selection;memoryRevision?:string;pageId?:string;
   reference?: { sources: string[]; instructions: boolean; digest: string };
   plan?: { id: string; scope: string; criteria: string };
   delegated?: boolean;
@@ -126,6 +128,9 @@ export interface BackgroundState {
   supported: boolean;
 }
 export interface JoymindBridge {
+ library(input:LibraryRequest):Promise<Library>;
+ data(input:{action:'backup'|'restore'}|{action:'outputs';id:string}|{action:'export';request:DiagnosticInput}):Promise<{path?:string;outputs?:{id:string;size:number}[]}>;
+ inspect(input:PageInput&{root:string}):Promise<(PagePreview&{id:string})|null>;
   mcp(
     input:
       | { action: 'status' }

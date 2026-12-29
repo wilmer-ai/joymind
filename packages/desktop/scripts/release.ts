@@ -17,6 +17,7 @@ import { basename, join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { z } from 'zod';
 import { agentDefinitionSchema, defaultAgent } from '@joymind/core';
+import {extensionSchema} from '@joymind/runtime';
 
 const command = process.argv[2];
 const root = resolve(import.meta.dirname, '../../..');
@@ -35,6 +36,9 @@ const checked = (path: string, text: string) => {
   } else if (read(location) !== text) throw new Error('Stale release file ' + path);
 };
 checked('schemas/' + schemaFile, schema);
+const extensionFile='extension.v1alpha1.json';
+const extensionJson=JSON.stringify(z.toJSONSchema(extensionSchema,{target:'draft-7',io:'input'}),null,2)+'\n';
+checked('schemas/'+extensionFile,extensionJson);
 const deps = new Map<string, { dir: string; license: string; text: string }>();
 function dependency(dir: string, name: string) {
   const paths = createRequire(join(dir, 'package.json')).resolve.paths(name) ?? [];
@@ -79,6 +83,7 @@ function metadata(dir: string) {
   mkdirSync(dir, { recursive: true });
   copyFileSync(join(root, 'LICENSE'), join(dir, 'LICENSE'));
   writeFileSync(join(dir, schemaFile), schema);
+  writeFileSync(join(dir,extensionFile),extensionJson);
   writeFileSync(
     join(dir, 'THIRD_PARTY_NOTICES.txt'),
     entries.map(([id, pkg]) => id + ' — ' + pkg.license + '\n' + pkg.text).join('\n\n'),

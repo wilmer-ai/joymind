@@ -116,6 +116,9 @@ function unsubscribe(id: string): void {
 }
 
 contextBridge.exposeInMainWorld('joymind', {
+  library:(input:unknown)=>ipcRenderer.invoke('joymind:library',input),
+  data:(input:unknown)=>ipcRenderer.invoke('joymind:data',input),
+  inspect:(input:unknown)=>ipcRenderer.invoke('joymind:inspect',input),
   mcp: (input: unknown) => ipcRenderer.invoke('joymind:mcp', input),
   localModels: (port: number) => ipcRenderer.invoke('joymind:local-models', port),
   background: (enable?: boolean) => ipcRenderer.invoke('joymind:background', enable),

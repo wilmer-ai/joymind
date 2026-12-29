@@ -15,7 +15,7 @@ import {
   type RunEvent,
 } from '@joymind/core';
 import { getProviderDefinition, probeTools, providerCatalog } from '@joymind/providers';
-import { reviewRun, backupDatabase, restoreDatabase, createJoymindRuntime } from '@joymind/runtime';
+import { exportDiagnostic, reviewRun, backupDatabase, restoreDatabase, createJoymindRuntime } from '@joymind/runtime';
 import { cliMessages, localeFromArguments, localizedStatus } from './i18n.js';
 
 interface GlobalOptions {
@@ -54,6 +54,22 @@ async function withRuntime<T>(operation: (context: Awaited<ReturnType<typeof cre
     await context.close();
   }
 }
+
+program
+  .command('diagnose')
+  .description('Export run metrics and optional event timeline and artifact statistics without raw text')
+  .argument('<run-id>')
+  .argument('<new-file>')
+  .option('--events', 'Include up to 2000 recent event types and timestamps')
+  .option('--artifacts <ids...>', 'Include selected output statistics')
+  .action(async (id: string, file: string, options: { events?: boolean; artifacts?: string[] }) => {
+    await withRuntime(async (ctx) =>
+      print(
+        await exportDiagnostic(ctx, { id, events: !!options.events, artifacts: options.artifacts ?? [] }, resolve(file)),
+        program.opts<GlobalOptions>().json,
+      ),
+    );
+  });
 
 program
   .command('backup')

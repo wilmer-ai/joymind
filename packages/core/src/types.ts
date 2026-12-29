@@ -154,7 +154,12 @@ export type RunCommand = { commandId: string } & (
   | { type: 'answer'; requestId: string; answer: string }
 );
 
+export interface ExtensionRegistry {
+  tools():ToolDefinition[];
+  provider(id:string):ModelProvider|undefined;
+}
 export interface StartRunRequest {
+  workspaceMemory?: string;
   reference?: string;
   workspacePath: string;
   workspaceId?: string;

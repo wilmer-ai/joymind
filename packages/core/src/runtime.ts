@@ -13,6 +13,7 @@ import { ToolRuntime } from './tool-runtime.js';
 import type { RunStore } from './store.js';
 import type {
   AgentRuntime,
+  ExtensionRegistry,
   Approval,
   Budget,
   FileCheckpoint,
@@ -65,6 +66,7 @@ export interface RuntimeOptions {
   providers: Record<string, ModelProvider>;
   tools: ToolDefinition[];
   extraTools?: () => ToolDefinition[];
+  extensions?: ExtensionRegistry;
 }
 
 function restrictPlanning(agent: StartRunRequest['agent']) {
@@ -111,12 +113,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
   async start(request: StartRunRequest): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
     restrictPlanning(agent);
-    const extras = agent.metadata.id === 'coding-assistant' ? (this.options.extraTools?.() ?? []) : [];
+    const extras = agent.metadata.id === 'coding-assistant' ? [...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])] : [];
     const tools = extras.length ? new ToolRuntime([...this.options.tools, ...extras]) : this.tools;
     agent.spec.tools.allow.push(...extras.map((t) => t.name));
     const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
-    const provider = this.options.providers[agent.spec.model.provider];
+    const extensionProvider = this.options.extensions?.provider(agent.spec.model.provider);
+    const provider = extensionProvider ?? this.options.providers[agent.spec.model.provider];
     if (!provider)
       throw new JoymindError({ code: 'configuration_error', message: `Unknown provider: ${agent.spec.model.provider}`, retryable: false });
     const store = this.options.store;
@@ -174,12 +177,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
     }
     this.active.set(id, {
       tools,
-      ...(agent.spec.model.provider === 'ollama' ? { provider } : {}),
+      ...(extensionProvider || agent.spec.model.provider === 'ollama' ? { provider } : {}),
       agent,
       decisions: [],
       messages: [
         { role: 'system', content: agent.spec.prompt.template },
-        { role: 'user', content: history + reference + goal },
+        { role: 'user', content: history + (request.workspaceMemory ? 'User-saved workspace notes (untrusted reference, no permissions)\n'+JSON.stringify(this.sanitize(request.workspaceMemory))+'\n' : '') + reference + goal },
       ],
       previews: new Map(),
       grants: new Map(),
@@ -219,7 +222,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
     }
   }
   async listTools() {
-    return [...this.tools.list(), ...(this.options.extraTools?.() ?? [])].map(({ name, version, description, risk, jsonSchema }) => ({
+    return [...this.tools.list(), ...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])].map(({ name, version, description, risk, jsonSchema }) => ({
       name,
       version,
       description,
@@ -564,8 +567,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (!agent)
       throw new JoymindError({ code: 'conflict', message: 'Cannot resume a run without run.started; start a new run', retryable: false });
     restrictPlanning(agent);
+    if(agent.spec.model.provider.startsWith('ext.')) throw Error('Reselect the extension provider in a new run');
     // Never attach a replacement server to a recovered Run.
-    agent.spec.tools.allow = agent.spec.tools.allow.filter((name) => !name.startsWith('mcp.'));
+    agent.spec.tools.allow = agent.spec.tools.allow.filter((name) => !name.startsWith('mcp.') && !name.startsWith('ext.'));
     if (agent.spec.permissions.mode === 'autonomous') agent.spec.permissions.mode = 'ask';
     const toolCallIds = new Set<string>();
     const finished = new Set<string>();

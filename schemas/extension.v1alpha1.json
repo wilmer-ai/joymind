@@ -1,0 +1,265 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "apiVersion": {
+      "type": "string",
+      "const": "joymind.dev/v1alpha1"
+    },
+    "kind": {
+      "type": "string",
+      "const": "Extension"
+    },
+    "metadata": {
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,22}$"
+        },
+        "version": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"
+        }
+      },
+      "required": [
+        "id",
+        "version"
+      ],
+      "additionalProperties": false
+    },
+    "spec": {
+      "type": "object",
+      "properties": {
+        "minHostVersion": {
+          "type": "string",
+          "pattern": "^(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})$"
+        },
+        "runtime": {
+          "type": "string",
+          "enum": [
+            "wasm-worker",
+            "declarative"
+          ]
+        },
+        "entry": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 131072,
+          "pattern": "^[A-Za-z0-9+/]+={0,2}$"
+        },
+        "permissions": {
+          "minItems": 1,
+          "maxItems": 3,
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "tools.register",
+              "providers.register",
+              "agents.register"
+            ]
+          }
+        },
+        "contributes": {
+          "type": "object",
+          "properties": {
+            "tool": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,22}$"
+            },
+            "provider": {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9-]{0,22}$"
+            },
+            "agents": {
+              "minItems": 1,
+              "maxItems": 8,
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "apiVersion": {
+                    "type": "string",
+                    "const": "joymind.dev/v1alpha1"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "const": "AgentDefinition"
+                  },
+                  "metadata": {
+                    "type": "object",
+                    "properties": {
+                      "id": {
+                        "type": "string",
+                        "pattern": "^[a-z0-9][a-z0-9.-]+$"
+                      },
+                      "version": {
+                        "type": "string"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "id",
+                      "version",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  },
+                  "spec": {
+                    "type": "object",
+                    "properties": {
+                      "model": {
+                        "type": "object",
+                        "properties": {
+                          "provider": {
+                            "type": "string"
+                          },
+                          "model": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "provider",
+                          "model"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "prompt": {
+                        "type": "object",
+                        "properties": {
+                          "template": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "template"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "tools": {
+                        "type": "object",
+                        "properties": {
+                          "allow": {
+                            "minItems": 1,
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          }
+                        },
+                        "required": [
+                          "allow"
+                        ],
+                        "additionalProperties": false
+                      },
+                      "permissions": {
+                        "default": {},
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "default": "ask",
+                            "type": "string",
+                            "enum": [
+                              "ask",
+                              "auto",
+                              "autonomous"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "budget": {
+                        "default": {},
+                        "type": "object",
+                        "properties": {
+                          "maxSteps": {
+                            "default": 40,
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1000
+                          },
+                          "maxToolCalls": {
+                            "default": 60,
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 1000
+                          },
+                          "maxTokens": {
+                            "default": 200000,
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 10000000
+                          },
+                          "maxWallTimeSeconds": {
+                            "default": 1800,
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 86400
+                          },
+                          "maxNoProgressSteps": {
+                            "default": 8,
+                            "type": "integer",
+                            "exclusiveMinimum": 0,
+                            "maximum": 100
+                          }
+                        },
+                        "additionalProperties": false
+                      },
+                      "runtime": {
+                        "type": "object",
+                        "properties": {
+                          "mode": {
+                            "default": "single",
+                            "type": "string",
+                            "enum": [
+                              "single",
+                              "supervisor",
+                              "subagent"
+                            ]
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": [
+                      "model",
+                      "prompt",
+                      "tools",
+                      "runtime"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "apiVersion",
+                  "kind",
+                  "metadata",
+                  "spec"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "minHostVersion",
+        "runtime",
+        "permissions",
+        "contributes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "apiVersion",
+    "kind",
+    "metadata",
+    "spec"
+  ],
+  "additionalProperties": false
+}

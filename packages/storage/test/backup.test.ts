@@ -72,7 +72,7 @@ it('migrates v4 managed outputs, validates their bytes and refuses replacement',
   const artifact = await store.saveOutput(id, 'test', '历史记录');
   await store.close();
   const db = new Database(file);
-  db.exec('DROP INDEX idx_runs_created; DROP INDEX idx_runs_workspace_created; DELETE FROM schema_migrations WHERE version=5');
+  db.exec('DROP INDEX idx_runs_created; DROP INDEX idx_runs_workspace_created; DROP TABLE library; DELETE FROM schema_migrations WHERE version>=5');
   db.close();
   const migrated = new SqliteRunStore(file);
   expect(migrated.readOutput(artifact.id).text).toBe('历史记录');
@@ -105,4 +105,30 @@ it.each(['future', 'corrupt', 'disk', 'missing', 'empty'])('leaves original byte
   const bytes = readFileSync(file);
   expect(() => new SqliteRunStore(file)).toThrow();
   expect(readFileSync(file)).toEqual(bytes);
+});
+
+it('upgrades a v5 database, snapshots workspace state and keeps event order', async () => {
+  const original = new SqliteRunStore(file);
+  const events = await original.listEvents(id);
+  await original.close();
+  const v5 = new Database(file);
+  v5.exec('DROP TABLE library; DELETE FROM schema_migrations WHERE version=6');
+  v5.close();
+  const upgraded = new SqliteRunStore(file);
+  try {
+    expect(restoreDatabase(upgraded.migrationBackup!, join(dir, 'old.db')).version).toBe(5);
+    expect(upgraded.library('memory', dir)).toEqual([]);
+    upgraded.saveLibrary('memory', dir, 'notes', null, 'notes', Date.now() + 10000);
+    const dest = join(dir, 'copy.db');
+    expect(restoreDatabase(backupDatabase(file), dest).version).toBe(6);
+    const restored = new SqliteRunStore(dest);
+    try {
+      expect(restored.library('memory', dir)).toEqual(upgraded.library('memory', dir));
+      expect(await restored.listEvents(id)).toEqual(events);
+    } finally {
+      await restored.close();
+    }
+  } finally {
+    await upgraded.close();
+  }
 });

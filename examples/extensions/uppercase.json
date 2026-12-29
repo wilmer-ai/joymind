@@ -1,0 +1,21 @@
+{
+  "apiVersion": "joymind.dev/v1alpha1",
+  "kind": "Extension",
+  "metadata": {
+    "id": "ascii",
+    "version": "1.0.0"
+  },
+  "spec": {
+    "minHostVersion": "0.5.0",
+    "runtime": "wasm-worker",
+    "entry": "AGFzbQEAAAABBgFgAX8BfwMCAQAFBAEBAQEHEAIGbWVtb3J5AgADcnVuAAAKOwE5AQJ/AkADQCABIABPDQEgAS0AACECIAJB4QBrQRpJBEAgASACQSBrOgAACyABQQFqIQEMAAsLIAAL",
+    "permissions": [
+      "tools.register",
+      "providers.register"
+    ],
+    "contributes": {
+      "tool": "uppercase",
+      "provider": "echo"
+    }
+  }
+}

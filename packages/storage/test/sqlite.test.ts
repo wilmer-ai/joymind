@@ -138,7 +138,7 @@ describe('SqliteRunStore persistence', () => {
       DROP INDEX idx_runs_created;
       DROP TABLE owners;
       DROP TABLE inbox;
-      DELETE FROM schema_migrations WHERE version IN (2, 3, 4, 5);
+      DROP TABLE library; DELETE FROM schema_migrations WHERE version IN (2, 3, 4, 5, 6);
     `);
     legacy.close();
 
@@ -149,7 +149,7 @@ describe('SqliteRunStore persistence', () => {
     const versions = inspection.prepare('SELECT version FROM schema_migrations ORDER BY version').all() as Array<{ version: number }>;
     const indexes = inspection.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_artifacts_run_id'").all();
     inspection.close();
-    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5]);
+    expect(versions.map((row) => row.version)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(indexes).toHaveLength(1);
   });
 
@@ -182,7 +182,7 @@ describe('SqliteRunStore persistence', () => {
     expect(journalMode).toBe('wal');
     expect(new Set(tables.map((table) => table.name))).toEqual(new Set([
       'workspaces', 'sessions', 'runs', 'run_events', 'messages', 'tool_calls',
-      'approvals', 'artifacts', 'commands', 'schema_migrations', 'owners', 'inbox',
+      'approvals', 'artifacts', 'commands', 'schema_migrations', 'owners', 'inbox', 'library',
     ]));
   });
 });

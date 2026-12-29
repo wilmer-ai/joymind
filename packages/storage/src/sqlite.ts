@@ -239,6 +239,15 @@ const migrations: Migration[] = [
     version: 5,
     sql: 'CREATE INDEX idx_runs_workspace_created ON runs(workspace_id, created_at DESC, id DESC); CREATE INDEX idx_runs_created ON runs(created_at DESC, id DESC);',
   },
+  {
+    version: 6,
+    sql: `CREATE TABLE library (
+      category TEXT NOT NULL CHECK(category IN ('extension','memory','template')),
+      scope TEXT NOT NULL, id TEXT NOT NULL, revision TEXT NOT NULL,
+      content TEXT NOT NULL, expires INTEGER, PRIMARY KEY(category,scope,id)
+    );
+    CREATE INDEX idx_library_expiry ON library(expires) WHERE expires IS NOT NULL;`,
+  },
 ];
 
 function encodeJson(value: unknown): string {
@@ -347,6 +356,9 @@ function toArtifact(row: ArtifactRow): Artifact {
   };
 }
 
+type LibraryCategory='extension'|'memory'|'template';
+interface LibraryItem {id:string; revision:string; content:string; expires:number|null}
+
 export class SqliteRunStore implements RunStore {
   private readonly db: Database.Database;
 
@@ -371,6 +383,42 @@ export class SqliteRunStore implements RunStore {
       this.db.close();
       throw error;
     }
+  }
+
+  library(category: LibraryCategory, scope: string): LibraryItem[] {
+    const now = Date.now();
+    const expired = this.db.prepare('SELECT 1 FROM library WHERE expires <= ? LIMIT 1').get(now);
+    if (expired) this.db.prepare('DELETE FROM library WHERE expires <= ?').run(now);
+    return this.db
+      .prepare('SELECT id,revision,content,expires FROM library WHERE category=? AND scope=? ORDER BY id')
+      .all(category, scope) as LibraryItem[];
+  }
+
+  // Compare inside the write transaction. A stale editor cannot resurrect a removed item.
+  saveLibrary(
+    category: LibraryCategory,
+    scope: string,
+    id: string,
+    expected: string | null,
+    content: string | null,
+    expires: number | null = null,
+  ) {
+    return this.db
+      .transaction(() => {
+        const items = this.library(category, scope);
+        const current = items.find((i) => i.id === id);
+        if ((current?.revision ?? null) !== expected) throw Error('Version conflict. Refresh and try again.');
+        if (content === null) {
+          this.db.prepare('DELETE FROM library WHERE category=? AND scope=? AND id=?').run(category, scope, id);
+          return;
+        }
+        if (!current && items.length >= 32) throw Error('Library limit reached');
+        if (Buffer.byteLength(content) > 196608) throw Error('Library entry too large');
+        this.db
+          .prepare('INSERT OR REPLACE INTO library(category,scope,id,revision,content,expires) VALUES(?,?,?,?,?,?)')
+          .run(category, scope, id, randomUUID(), content, expires);
+      })
+      .immediate();
   }
 
   async listWorkspaces() {

@@ -28,6 +28,7 @@ export const electron = {
           'Electron-LICENSE',
           'Electron-LICENSES.chromium.html',
           'agent-definition.v1alpha1.json',
+          'extension.v1alpha1.json',
         ])
           realpathSync(join(actual.resources, 'metadata', name));
       return application;

@@ -85,3 +85,25 @@ describe('desktop IPC schemas', () => {
     ).toThrow();
   });
 });
+
+it('does not allow extension selections to inherit write authority or override a cloud destination', () => {
+  const selection = { id: 'demo', name: 'test', revision: '0d4cd4d2-7ad2-4de6-8647-d4343e3b0771' };
+  const input = {
+    workspacePath: '.',
+    goal: 'read',
+    model: 'echo',
+    provider: 'scripted',
+    permissionMode: 'ask',
+    agent: 'reviewer',
+    extensionProvider: selection,
+  };
+  expect(startRunSchema.parse(input)).toMatchObject(input);
+  for (const change of [
+    { delegated: true },
+    { agent: 'coding-assistant' },
+    { provider: 'openai' },
+    { permissionMode: 'auto' },
+    { pack: { ...selection, permissions: ['execute'] } },
+  ])
+    expect(() => startRunSchema.parse({ ...input, ...change })).toThrow();
+});

@@ -2,5 +2,5 @@
   "name": "@joymind/runtime", "version": "0.5.0-rc.1", "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit", "test": "vitest run --no-file-parallelism --exclude=dist/** --exclude=node_modules/**" },
-  "dependencies": { "@joymind/core": "workspace:*", "@joymind/providers": "workspace:*", "@joymind/storage": "workspace:*", "@joymind/tools": "workspace:*", "zod": "latest" }
+  "dependencies": { "@joymind/extensions": "workspace:*", "@joymind/core": "workspace:*", "@joymind/providers": "workspace:*", "@joymind/storage": "workspace:*", "@joymind/tools": "workspace:*", "zod": "latest" }
 }

@@ -461,3 +461,146 @@ test('notification clicks return to the right task after minimizing without reve
     await app.close();
   }
 });
+
+test('install an isolated extension, approve one tool call, export diagnostics and revoke it', async () => {
+  const { dir, launch } = await prepare([
+    [{ type: 'tool_call', call: { id: 'demo', name: 'ext.ascii.uppercase', arguments: { text: 'real wasm output' } } }],
+    [{ type: 'text_delta', text: 'Extension ready' }],
+  ]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await expect(win.getByLabel('Workspace path', { exact: true })).toHaveValue(dir);
+    const target = join(dir, 'support.json');
+    await app.evaluate(
+      ({ dialog }, [source, target]) => {
+        dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [source!] });
+        dialog.showSaveDialog = async () => ({ canceled: false, filePath: target! });
+        dialog.showMessageBox = async (...args: unknown[]) => {
+          const detail = (args.at(-1) as { detail: string }).detail;
+          if (!detail.includes('tools.register') || !detail.includes('providers.register')) throw Error('Missing permissions');
+          return { response: 1, checkboxChecked: false };
+        };
+      },
+      [resolve('../../examples/extensions/uppercase.json'), target],
+    );
+    const panel = win.getByRole('dialog');
+    const open = async () => {
+      await win.getByRole('button', { name: 'Settings', exact: true }).click();
+      await panel.getByRole('button', { name: 'Workspace & extensions' }).click();
+    };
+    await open();
+    await panel.getByRole('button', { name: 'Install or upgrade JSON' }).click();
+    await panel.getByRole('button', { name: 'Enable · ascii' }).click();
+    await expect(panel.getByRole('button', { name: 'Disable · ascii' })).toBeVisible();
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    await win.getByLabel('Goal', { exact: true }).fill('Call uppercase');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await win.getByRole('button', { name: 'Approve this action' }).click();
+    await expect(win.getByText('Extension ready', { exact: true })).toBeVisible();
+    await open();
+    await panel.getByLabel('Include timeline').check();
+    await panel.getByRole('button', { name: 'Export diagnostics' }).click();
+    await expect(panel.getByText(/Saved to .*support\.json/)).toBeVisible();
+    const data = await readFile(target, 'utf8');
+    expect(data).toContain('tool.completed');
+    expect(data).not.toContain('REAL WASM OUTPUT');
+    const ctx = await createJoymindRuntime({ dbPath: join(dir, 'db') });
+    try {
+      const [r] = await ctx.runtime.listRuns(1);
+      expect(JSON.stringify(await ctx.store.listEvents(r!.id))).toContain('REAL WASM OUTPUT');
+      expect(ctx.extensions.list()[0]?.enabled).toBe(false);
+    } finally {
+      await ctx.close();
+    }
+    await panel.getByRole('button', { name: 'Disable · ascii' }).click();
+    await expect(panel.getByRole('button', { name: 'Enable · ascii' })).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+test('review a pack, insert template arguments and attach a workspace note only once', async () => {
+  const { dir, launch } = await prepare([[{ type: 'text_delta', text: 'Review done' }]]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await expect(win.getByLabel('Workspace path', { exact: true })).toHaveValue(dir);
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+      dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false });
+    }, resolve('../../examples/extensions/reviewer.json'));
+    await win.getByRole('button', { name: 'Settings', exact: true }).click();
+    const panel = win.getByRole('dialog');
+    await panel.getByRole('button', { name: 'Workspace & extensions' }).click();
+    await panel.getByRole('button', { name: 'Install or upgrade JSON' }).click();
+    await panel.getByRole('button', { name: 'Enable · quality' }).click();
+    await expect(panel.getByRole('button', { name: 'Disable · quality' })).toBeVisible();
+    await panel.getByLabel('Project notes').fill('Use UK spelling');
+    await panel.getByLabel('Enable memory').check();
+    await panel.getByRole('button', { name: 'Save memory' }).click();
+    await expect(panel.getByText(/Saved until/)).toBeVisible();
+    await panel.getByRole('button', { name: 'Close', exact: true }).click();
+    const goal = win.getByLabel('Goal', { exact: true });
+    await goal.fill('Review {{section}}');
+    await win.locator('.workspace-library summary').click();
+    await win.getByLabel('Template name', { exact: true }).fill('Editorial');
+    await win.getByRole('button', { name: 'Save template' }).click();
+    await win.getByLabel('{{section}}', { exact: true }).fill('headings');
+    await win.getByRole('button', { name: 'Apply to draft' }).click();
+    await expect(goal).toHaveValue('Review headings');
+    await win.getByLabel('Include memory in this request').check();
+    await win.getByLabel('Read-only agent pack', { exact: true }).selectOption('quality.proof');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await expect(win.getByText('Review done', { exact: true })).toBeVisible();
+    const ctx = await createJoymindRuntime({ dbPath: join(dir, 'db') });
+    try {
+      const [r] = await ctx.runtime.listRuns(1);
+      expect(r).toMatchObject({ agentDefinitionId: 'pack.quality.proof', budget: { maxSteps: 8 }, permissionMode: 'ask' });
+      expect(JSON.stringify(await ctx.store.listEvents(r!.id))).not.toContain('UK spelling');
+    } finally {
+      await ctx.close();
+    }
+    await expect(win.locator('.workspace-library summary')).not.toContainText('Memory attached');
+  } finally {
+    await app.close();
+  }
+});
+
+test('verify a static page in isolated Chromium, expand details and attach the checked text', async () => {
+  const { dir, launch } = await prepare([[{ type: 'text_delta', text: 'Read checked page' }]]);
+  const file = join(dir, 'test.html');
+  await writeFile(
+    file,
+    '<title>Handbook</title><script>document.body.innerHTML="unexpected"</script><details><summary>Section</summary><p id="answer" onclick="alert(1)">Expected answer</p></details><img src="file:///not-loaded">',
+  );
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await expect(win.getByLabel('Workspace path', { exact: true })).toHaveValue(dir);
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] });
+    }, file);
+    await win.locator('.workspace-library summary').click();
+    await win.getByLabel('Tag, #id or .class').fill('#answer');
+    await win.getByLabel('Expected text').fill('Expected answer');
+    await win.getByLabel('Expand details').check();
+    await win.getByRole('button', { name: 'Read and verify' }).click();
+    await expect(win.locator('.workspace-library')).toContainText('Check passed · Handbook · 1 matches · 1 expanded');
+    await win.getByLabel('Send this snapshot', { exact: false }).check();
+    await win.getByLabel('Goal', { exact: true }).fill('Read selection');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await expect(win.getByText('Read checked page', { exact: true })).toBeVisible();
+    const ctx = await createJoymindRuntime({ dbPath: join(dir, 'db') });
+    try {
+      const [r] = await ctx.runtime.listRuns(1);
+      const events = JSON.stringify(await ctx.store.listEvents(r!.id));
+      expect(events).toContain('Expected answer');
+      expect(events).not.toMatch(/onclick|unexpected|file:\/\/\//);
+    } finally {
+      await ctx.close();
+    }
+  } finally {
+    await app.close();
+  }
+});

@@ -4,6 +4,7 @@ import type { Budget, HistoryTarget, HistoryPreview, RunCommand, RunSnapshot, Ru
 import type { JoymindBridge, Locale, Preferences, ProviderDefinition, ProviderId, SecretSettings, StartRunInput } from './bridge';
 import { errorMessage } from './bridge';
 import { I18nProvider, systemLocale, useI18n } from './i18n';
+import {WorkspaceTools,type Extras} from './Library';
 import { BackgroundTasks } from './Services';
 import { MarkdownContent } from './MarkdownContent';
 import { deriveRunView, formatJson, toolOutput, writeDiff } from './run-view';
@@ -413,7 +414,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const [catalog, setCatalog] = useState<ProviderDefinition[]>([scriptedDefinition]);
   const zh = locale === 'zh-CN';
   const [reconnect, setReconnect] = useState(0);
-  const [agent, setAgent] = useState('coding-assistant');
+  const [agent, setAgent] = useState<'coding-assistant'|'reviewer'|'planner'>('coding-assistant');
+  const [extras,setExtras]=useState<Extras>({});
+  const custom=!!(extras.extensionProvider||extras.pack);
+  const [libraryEpoch,refreshLibrary]=useState(0);
   const [budget, setBudget] = useState<Budget>({
     maxSteps: 40,
     maxToolCalls: 60,
@@ -449,8 +453,9 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const [referenceVersion, setReferenceVersion] = useState(0);
   const local = form.provider === 'ollama';
   const [detected, setDetected] = useState('');
-  const planning = !local && agent === 'planner';
+  const planning = !local && !custom && agent === 'planner';
   useEffect(() => setReference(undefined), [form.workspacePath]);
+  useEffect(()=>{setExtras({});setDelegated(false)},[form.workspacePath,sessionId]);
   const [startingGoal, setStartingGoal] = useState('');
   const starting = startingGoal.length > 0;
   const [selecting, setSelecting] = useState(false);
@@ -668,7 +673,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     const goal = execution?.text ?? form.goal.trim();
     const root = execution ? navigation.workspaces.find(w => w.id === selectedRun?.snapshot?.workspaceId)?.rootPath : form.workspacePath.trim();
     if (!root) { setGlobalError(t.workflow.chooseRoot); return; }
-    if (local && execution) {
+    if ((local||custom) && execution) {
       setGlobalError(zh ? '本地模型仅支持只读审查' : 'Local models are read-only');
       return;
     }
@@ -685,10 +690,11 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     try {
       const snapshot = await bridge.startRun({
         ...form,
-        agent: execution ? 'coding-assistant' : agent,
+        ...(!execution?extras:{}),
+        agent: execution ? 'coding-assistant' : custom?'reviewer':agent,
         budget,
-        permissionMode: execution || planning ? 'ask' : form.permissionMode,
-        delegated: !planning && !execution && delegated,
+        permissionMode: execution || planning || custom ? 'ask' : form.permissionMode,
+        delegated: !planning && !execution && !custom && delegated,
         ...(execution ? { sessionId: execution.session, plan: { id: execution.id, scope: execution.scope, criteria: execution.criteria } }
           : { ...(sessionId ? { sessionId } : {}), ...(reference ? { reference } : {}) }),
         workspacePath: root,
@@ -699,6 +705,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
       if (folder && folder !== snapshot.workspaceId) setFolder(snapshot.workspaceId);
       dispatch({ type: 'select', runId: snapshot.id });
       if (!execution) {
+        setExtras({});refreshLibrary(v=>v+1);
         setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
         if (reference) { setReference(undefined); setReferenceVersion(n => n + 1); }
       } else {
@@ -890,7 +897,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         <div className="app-topbar">
           <span className="privacy-label">{t.localWorkspace}</span>
           <div>
-            <BackgroundTasks bridge={bridge} openRun={openBackground}/>
+            <BackgroundTasks bridge={bridge} openRun={openBackground} />
             <label className="top-language">
               <span className="sr-only">{t.language}</span>
               <select aria-label={t.language} value={locale} onChange={(event) => setLocale(event.target.value as Locale)}>
@@ -906,8 +913,16 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         <form className="composer" onSubmit={(event) => void startRun(event)}>
           <div className="composer-title">
             <span className="eyebrow">{t.newRun}</span>
-            <button type="button" disabled={local} className="button secondary plan-toggle" aria-pressed={planning}
-              onClick={() => { setDelegated(false); setAgent(planning ? 'coding-assistant' : 'planner'); }}>
+            <button
+              type="button"
+              disabled={local || custom}
+              className="button secondary plan-toggle"
+              aria-pressed={planning}
+              onClick={() => {
+                setDelegated(false);
+                setAgent(planning ? 'coding-assistant' : 'planner');
+              }}
+            >
               {t.workflow.planOnly}
             </button>
             <span className="privacy-label">{definition.name}</span>
@@ -920,7 +935,12 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             <div className="budget-fields">
               <label>
                 Agent
-                <select aria-label="Agent" disabled={local} value={agent} onChange={(e) => setAgent(e.target.value)}>
+                <select
+                  aria-label="Agent"
+                  disabled={local || custom}
+                  value={custom ? 'reviewer' : agent}
+                  onChange={(e) => setAgent(e.target.value as typeof agent)}
+                >
                   <option value="coding-assistant">Coding Assistant</option>
                   <option value="planner">{t.workflow.planOnly}</option>
                   <option value="reviewer">{zh ? '只读审查员' : 'Read-only reviewer'}</option>
@@ -989,6 +1009,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <span>{t.provider}</span>
                 <select
                   aria-label={t.provider}
+                  disabled={custom}
                   value={form.provider}
                   onChange={(event) => chooseProvider(event.target.value as ProviderId)}
                 >
@@ -1021,7 +1042,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <span>{t.permissionMode}</span>
                 <select
                   aria-label={t.permissionMode}
-                  disabled={planning || local}
+                  disabled={planning || local || custom}
                   value={planning ? 'ask' : form.permissionMode}
                   onChange={(event) => {
                     setDelegated(false);
@@ -1035,7 +1056,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                   ))}
                 </select>
               </label>
-              <span className="muted small">{planning ? (t.workflow.planModeHint) : t.permissionHints[form.permissionMode]}</span>
+              <span className="muted small">{planning ? t.workflow.planModeHint : t.permissionHints[form.permissionMode]}</span>
             </div>
           </div>
           {!planning && form.permissionMode === 'autonomous' && (
@@ -1046,13 +1067,48 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
           )}
           {needsConfiguration && (
             <div className="configuration-hint">
-              <span>{local?(zh?'请检测并选择本机 Ollama 模型':'Detect and select a local Ollama model'):t.setupRequired}</span>
+              <span>{local ? (zh ? '请检测并选择本机 Ollama 模型' : 'Detect and select a local Ollama model') : t.setupRequired}</span>
               <button type="button" onClick={() => setSettingsOpen(true)}>
                 {t.configureModels}
               </button>
             </div>
           )}
-          <ProjectFiles key={form.workspacePath + ':' + referenceVersion} root={form.workspacePath.trim()} bridge={bridge} zh={zh} change={setReference} />
+          <WorkspaceTools
+            key={'tools:' + form.workspacePath + ':' + libraryEpoch}
+            root={form.workspacePath.trim()}
+            bridge={bridge}
+            zh={zh}
+            local={local}
+            draft={{ goal: form.goal, budget, agent, permissionMode: planning || custom ? 'ask' : form.permissionMode }}
+            extras={extras}
+            change={(next) => {
+              if (next.pack || next.extensionProvider) {
+                setAgent('reviewer');
+                setDelegated(false);
+                setForm((f) => ({
+                  ...f,
+                  permissionMode: 'ask',
+                  ...(next.extensionProvider ? { provider: 'scripted', model: scriptedDefinition.defaultModel } : {}),
+                }));
+              }
+              setExtras(next);
+            }}
+            apply={(t) => {
+              setExtras({});
+              setAgent(local ? 'reviewer' : t.agent);
+              setBudget(t.budget);
+              setDelegated(false);
+              setForm((f) => ({ ...f, goal: t.goal, permissionMode: local || t.agent === 'planner' ? 'ask' : t.permissionMode }));
+              goalInputRef.current?.focus();
+            }}
+          />
+          <ProjectFiles
+            key={form.workspacePath + ':' + referenceVersion}
+            root={form.workspacePath.trim()}
+            bridge={bridge}
+            zh={zh}
+            change={setReference}
+          />
           <label className="goal-field">
             <span>{t.goal}</span>
             <textarea
@@ -1088,7 +1144,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 !form.model.trim()
               }
             >
-              {starting ? t.starting : planning ? (t.workflow.createPlan) : t.start}
+              {starting ? t.starting : planning ? t.workflow.createPlan : t.start}
             </button>
           </div>
         </form>
@@ -1136,7 +1192,10 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             >
               {zh ? '运行统计' : 'Run stats'}
             </button>
-            <button className="button ghost danger-text" onClick={() => void previewDelete({ kind: 'run', id: selectedRun.snapshot!.id })}>
+            <button
+              className="button ghost danger-text"
+              onClick={() => void previewDelete({ kind: 'run', id: selectedRun.snapshot!.id })}
+            >
               {zh ? '删除任务记录' : 'Delete run'}
             </button>
             {(selectedRun.events[0]?.seq ?? 0) > 1 && (
@@ -1155,8 +1214,15 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
           </div>
         )}
         {!starting && selectedRun?.snapshot && (
-          <RunWorkflow key={selectedRun.snapshot.id} run={selectedRun} bridge={bridge} zh={zh} busy={!!pendingCommand}
-            submit={execution => void startRun(undefined, execution)} command={cmd => void sendCommand(cmd)} />
+          <RunWorkflow
+            key={selectedRun.snapshot.id}
+            run={selectedRun}
+            bridge={bridge}
+            zh={zh}
+            busy={!!pendingCommand}
+            submit={(execution) => void startRun(undefined, execution)}
+            command={(cmd) => void sendCommand(cmd)}
+          />
         )}
         {report && (
           <section className="panel">
@@ -1193,13 +1259,19 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
       </main>
       {settingsOpen && (
         <SettingsDialog
+          root={form.workspacePath.trim()}
+          runId={selectedRun?.snapshot?.id}
           bridge={bridge}
           catalog={catalog}
           preferences={preferences}
           settings={settings}
           onPreferences={applyPreferences}
           onSettings={setSettings}
-          onClose={() => setSettingsOpen(false)}
+          onClose={() => {
+            setSettingsOpen(false);
+            setExtras({});
+            refreshLibrary((v) => v + 1);
+          }}
         />
       )}
     </div>

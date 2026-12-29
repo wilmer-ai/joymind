@@ -6,7 +6,7 @@
 | --- | --- |
 | 文档版本 | 0.5.0-rc.1 |
 | 对应 SPEC | JM-SPEC-001 0.5.0-rc.1 |
-| 当前阶段 | M2 多模型、权限模式、双语与发布验收 |
+| 当前阶段 | M3 本地扩展与工作区能力，保留 M2 真实 API 验收 |
 | 目标 | 先交付可靠的单 Agent，再扩展桌面、Extension 和 Super Agent |
 
 ## 1. 编码开发 Agent 执行规则
@@ -155,6 +155,27 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 
 外部条件仍有三组真实云端 API（R14、R18）、具备 Actions 写权限的 gh 登录（E02）和 Windows 签名证书、密码及指纹（E03）。本机 SSH 推送与 gh 手动触发权限分开验证。第六批保持未签名候选版范围。
 
+#### 第七批 · JM-M3-003～006、N05、N08 · 2026-12-29
+
+Codex 在 `main` 上按第七批路线开发。M3 以明确授权的本地扩展、受限模型和只读 Agent 为范围。继续保留 JM-M2-008 的真实模型签收门槛。
+
+| 编号 | 状态 | 交付与验证 |
+| --- | --- | --- |
+| JM-M3-003 | done | [清单与版本校验](./packages/extensions/src/manifest.ts)、[发布 Schema](./schemas/extension.v1alpha1.json)、发现、安装、升级、移除与会话级启停。覆盖未知字段、错误版本、权限不匹配、损坏包、升级取消及旧授权失效 |
+| JM-M3-004 | done | [隔离 Worker](./packages/extensions/src/worker.ts) 与 [Core 注册接口](./packages/core/src/types.ts)。使用 [Wasm 示例](./examples/extensions/uppercase.json) 跑通逐次审批的工具和本地 Provider，测试陷阱、死循环、非法消息、超限、取消与停用。禁止宿主导入，不支持任意 Node.js 扩展 |
+| JM-M3-005 | done | [Agent 包](./examples/extensions/reviewer.json)按只读交集、Ask 和更小预算运行。[SQLite v6](./packages/storage/src/sqlite.ts) 按工作区保存记忆和模板，启用、编辑、禁用、过期、冲突保护与删除有回归。删除当前记忆不会重写备份与历史回复 |
+| JM-M3-006 | done | 桌面和 CLI [诊断导出](./packages/runtime/src/diagnostics.ts)使用白名单，只导出统计、可选事件时间线和选定产物统计。覆盖敏感字段扫描、跨任务和检查点拒绝、禁止覆盖、[备份恢复、迁移和损坏处理](./packages/storage/test/backup.test.ts) |
+| N05 | done | [模板与工作区界面](./packages/app/src/Library.tsx)支持创建、覆盖、删除、参数替换及应用到草稿。保存内置 Agent、预算与权限偏好。默认 Ask，不能恢复自主委托或附件 |
+| N08 | done | 公开 [HTTPS 读取](./packages/desktop/src/web.ts)、本地 HTML、[隔离 Chromium 验证](./packages/desktop/src/browser.ts)。支持展开折叠内容、限定选择器、文本断言、预览与单次引用。覆盖内网拒绝和恶意静态 HTML，不支持登录与站点脚本 |
+
+本机使用 macOS arm64、Node 22.24.0 和 pnpm 11.22.0。冻结安装、构建、lint、类型检查通过。单元与集成共 194 项通过，包含 9 项隔离宿主和 8 项扩展、记忆、模板及诊断联合回归。独立 `@modelcontextprotocol/sdk@1.32.3` 服务的 `greet` 经授权、审批与 ToolRuntime 调用成功。用 Electron 访问 `https://example.com/`，实际页面含标题和段落，首次检查不存在的 `h1` 返回零匹配，改用 `p` 后通过。端到端验证替换系统文件选择与确认响应，保留实际浏览器、文件、Worker、数据库和审批流程。
+
+首轮 [桌面验收](./packages/e2e/tests/history.spec.ts) 定位并修复 React 列表键重复和本地 HTML 入口误要求 URL 两个问题。随后三条新增流程均通过。Windows 安装验收要求候选版与离线 CLI 联测至少 20 次，升级前后各至少两次，均校验真实安装路径。
+
+本机源码与解包应用加离线 CLI 各 20/20，发布检查通过，p0-v2 评测 26/26、硬约束全过、基线匹配。启用 `JOYMIND_PERF=1` 的源码冷启动、首次反馈、持久化确认与事件可见 P95 依次为 761、7、18、39 ms。解包版为 671、8、20、41 ms。CLI 将 v6 数据库备份并恢复至新路径，9 条事件及其顺序逐项相同。
+
+外部验收仍需 R14、R18 的三组真实模型配置，E03 的 Windows 证书、密码与指纹，E02 的 GitHub CLI Actions 写权限。当前预检缺凭据时在请求前退出。真实系统通知与原生对话框交互仍待授权环境人工核对。
+
 ### 当前实施状态
 
 | 任务 | 状态 | 证据或剩余事项 |
@@ -172,7 +193,9 @@ Codex 在 `main` 实施。前三批的验收次数与平台记录保留原始口
 | JM-M2-011 | done | 官方模型调研、当前回退预设、在线列表/分页、Qwen 管理端点、GLM 降级与桌面获取 E2E |
 | JM-M2-012 | done | 三种权限模式、保留字段剥离、Run 迁移、通用偏好、运行详略、Markdown 消毒、中英文系统菜单及对应 E2E |
 | JM-M3-001/002、N04、N06 | done | 已验证本地 MCP、Ollama 只读接入和后台任务，边界见第六批 |
-| JM-M3-003～006、JM-M4 | todo | Extension Manifest、隔离宿主、Agent Pack、Workspace Memory、诊断导出及 Super Agent |
+| JM-M3-003～006、N05、N08 | done | 第七批完成隔离扩展、只读 Agent 包、工作区记忆、诊断导出、模板和受控网页验证 |
+| JM-M4-001～004、N09 | todo | 第八批，父子 Run、共享预算、任务图与只读子 Agent 对照试验 |
+| JM-M4-005～008 | todo | 第九批，并行写隔离、界面、评测和 P2 验收 |
 
 每个任务包含：
 

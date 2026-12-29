@@ -301,3 +301,18 @@ details pre { max-height: 310px; overflow: auto; margin: 7px 0 0; padding: 10px;
 .task-dot { display:inline-block; width:7px; height:7px; border-radius:50%; background:var(--accent); margin-left:5px; }
 .notice-link { background:var(--accent-soft); color:var(--accent-dark); border:0; border-radius:6px; font-size:11px; padding:7px; }
 @media (max-width:1120px){ .notice-link { display:none; } }
+
+.workspace-library { margin: 12px 0; }
+.workspace-library > summary { cursor: pointer; color: var(--accent-dark); }
+.library { font-size: 13px; overflow-wrap: anywhere; }
+.library fieldset { min-width: 0; margin: 14px 0; padding: 14px; border: 1px solid var(--line); border-radius: 10px; background: #fbfcfb; }
+.library legend { padding: 0 6px; font-weight: 650; color: var(--accent-dark); }
+.library p { margin: 4px 0 10px; line-height: 1.6; }
+.library article { margin-top: 12px; border-top: 1px solid var(--line); padding-top: 12px; }
+.library label { display: block; margin: 6px 0; }
+.library input:not([type=checkbox]), .library select, .library textarea { width: 100%; min-width: 0; padding: 7px 9px; border-radius: 7px; background: white; border: 1px solid var(--line); }
+.library input[type=checkbox] { width: auto; margin-right: 7px; accent-color: var(--accent); }
+.library .library-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.library-row > :is(label,input,select) { flex: 1 1 140px; }
+.library pre { max-height: 220px; overflow: auto; padding: 10px; background: var(--accent-soft); }
+.library .library-result { margin-top: 10px; padding: 8px; background: var(--accent-soft); border-radius: 6px; }

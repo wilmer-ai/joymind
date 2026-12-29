@@ -70,6 +70,13 @@ test('CLI blocks unapproved writes and executes an approved real workspace task'
   expect(runs).toHaveLength(2);
   const completed = runs.find(run => run.status === 'completed')!;
   expect(completed).toBeTruthy();
+  const file = join(directory, 'support.json');
+  const diagnosis = await execute(['diagnose', completed.id, file, '--events', '--db', db, '--json']);
+  expect(diagnosis.code, diagnosis.stderr).toBe(0);
+  const bundle = await readFile(file, 'utf8');
+  expect((JSON.parse(bundle) as { timeline: { type: string }[] }).timeline.some((e) => e.type === 'tool.completed')).toBe(true);
+  expect(bundle).not.toContain('result.txt');
+  expect(bundle).not.toContain('Joymind E2E passed');
   const review = await execute(['runs','review',completed.id,'--db',db,'--json']);
   expect(review.code, review.stderr).toBe(0);
   expect(JSON.parse(review.stdout).files).toMatchObject([{path:'result.txt', state:'ready', action:'created'}]);

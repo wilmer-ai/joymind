@@ -148,6 +148,15 @@ importers:
         specifier: latest
         version: 4.23.15
 
+  packages/extensions:
+    dependencies:
+      '@joymind/core':
+        specifier: workspace:*
+        version: link:../core
+      zod:
+        specifier: latest
+        version: 4.6.7
+
   packages/providers:
     dependencies:
       '@joymind/core':
@@ -162,6 +171,9 @@ importers:
       '@joymind/core':
         specifier: workspace:*
         version: link:../core
+      '@joymind/extensions':
+        specifier: workspace:*
+        version: link:../extensions
       '@joymind/providers':
         specifier: workspace:*
         version: link:../providers

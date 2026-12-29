@@ -3,11 +3,12 @@ import { errorMessage } from './bridge';
 import type {
   JoymindBridge, Preferences, ProviderDefinition, SecretProviderId, SecretSettings,
 } from './bridge';
+import {LibrarySettings} from './Library';
 import { McpPanel, LocalModels } from './Services';
 import { useI18n } from './i18n';
 
-export function SettingsDialog({ bridge, catalog, preferences, settings, onPreferences, onSettings, onClose }: {
-  bridge: JoymindBridge;
+export function SettingsDialog({ root,runId,bridge, catalog, preferences, settings, onPreferences, onSettings, onClose }: {
+  root:string;runId:string|undefined;bridge: JoymindBridge;
   catalog: ProviderDefinition[];
   preferences: Preferences;
   settings: SecretSettings | undefined;
@@ -18,7 +19,7 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
   const { locale, t, setLocale } = useI18n();
   const dialogRef = useRef<HTMLDialogElement>(null);
   const remoteProviders = catalog.filter((provider) => provider.id !== 'scripted' && provider.id!=='ollama');
-  const [panel,setPanel]=useState<'ollama'|'mcp'|'remote'>(preferences.provider==='ollama'?'ollama':'remote');
+  const [panel,setPanel]=useState<'library'|'ollama'|'mcp'|'remote'>(preferences.provider==='ollama'?'ollama':'remote');
   const [selected, setSelected] = useState<SecretProviderId>(preferences.provider === 'scripted'||preferences.provider==='ollama' ? 'deepseek' : preferences.provider);
   const definition = remoteProviders.find((provider) => provider.id === selected) ?? remoteProviders[0];
   const [models, setModels] = useState(preferences.models);
@@ -193,11 +194,12 @@ export function SettingsDialog({ bridge, catalog, preferences, settings, onPrefe
           <nav className="provider-nav" aria-label={t.provider}>
             <button type="button" className={panel==='ollama'?'selected':''} onClick={()=>setPanel('ollama')}>{locale==='zh-CN'?'本地模型 · Ollama':'Local models · Ollama'}</button>
             <button type="button" className={panel==='mcp'?'selected':''} onClick={()=>setPanel('mcp')}>MCP · stdio</button>
+            <button type="button" className={panel==='library'?'selected':''} onClick={()=>setPanel('library')}>{locale==='zh-CN'?'工作区与扩展':'Workspace & extensions'}</button>
             {remoteProviders.map((provider) => <button type="button" key={provider.id} aria-label={provider.name} className={panel==='remote' && selected === provider.id ? 'selected' : ''} onClick={() => chooseProvider(provider.id as SecretProviderId)}>
               <span>{provider.name}</span>{settings?.providers.find((item) => item.provider === provider.id)?.configured && <span className="configured-dot" title={t.configured} />}
             </button>)}
           </nav>
-          {panel === 'mcp' ? (
+          {panel==='library'? <LibrarySettings root={root} runId={runId} zh={locale==='zh-CN'} bridge={bridge}/> : panel === 'mcp' ? (
             <McpPanel zh={locale === 'zh-CN'} bridge={bridge} root={preferences.workspacePath} />
           ) : panel === 'ollama' ? (
             <LocalModels
