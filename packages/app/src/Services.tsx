@@ -254,7 +254,7 @@ export function BackgroundTasks({ bridge, openRun }: { bridge: JoymindBridge; op
       const run = await bridge.getRun(id);
       openRun(run);
       setNotice(undefined);
-      panel.current?.close();
+      setVisible(false);
     } catch (e) {
       setError(errorMessage(e));
       setVisible(true);
@@ -268,9 +268,15 @@ export function BackgroundTasks({ bridge, openRun }: { bridge: JoymindBridge; op
       }),
     [bridge, openRun],
   );
+  // Only visibility changes may open the modal. Refreshing a notice can happen
+  // before the browser delivers the native close event.
+  useEffect(() => {
+    const dialog = panel.current;
+    if (visible && !dialog?.open) dialog?.showModal();
+    if (!visible && dialog?.open) dialog.close();
+  }, [visible]);
   useEffect(() => {
     if (!visible) return;
-    panel.current?.showModal();
     let alive = true;
     function refresh() {
       void bridge
@@ -310,10 +316,18 @@ export function BackgroundTasks({ bridge, openRun }: { bridge: JoymindBridge; op
           {notice.id.slice(0, 6)} · {t.statuses[notice.status]}
         </button>
       )}
-      <dialog ref={panel} className="settings-dialog task-dialog" aria-labelledby="tasks-title" onClose={() => setVisible(false)}>
+      <dialog
+        ref={panel}
+        className="settings-dialog task-dialog"
+        aria-labelledby="tasks-title"
+        onCancel={(event) => {
+          event.preventDefault();
+          setVisible(false);
+        }}
+      >
         <header className="settings-header">
           <h2 id="tasks-title">{zh ? '后台任务' : 'Background tasks'}</h2>
-          <button type="button" className="icon-button" aria-label={t.close} onClick={() => panel.current?.close()}>
+          <button type="button" className="icon-button" aria-label={t.close} onClick={() => setVisible(false)}>
             ×
           </button>
         </header>

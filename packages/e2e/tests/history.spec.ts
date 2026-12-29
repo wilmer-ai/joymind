@@ -327,6 +327,19 @@ test('confirm a local MCP command, revisit its approval from background tasks an
     await expect(readFile(join(dir, 'calls.txt'))).rejects.toThrow();
     await win.getByRole('button', { name: 'Background tasks' }).click();
     await expect(settings.locator('.task-item').first()).toContainText('Use the MCP tool');
+    // The native close event may arrive a frame after clearing the notification.
+    // Hold it until we have checked the next render, leaving real dialog behavior intact.
+    await win.evaluate(() => {
+      const dialog = document.querySelector<HTMLDialogElement>('.task-dialog')!;
+      dialog.addEventListener(
+        'close',
+        (event) => {
+          event.stopImmediatePropagation();
+          requestAnimationFrame(() => requestAnimationFrame(() => dialog.dispatchEvent(new Event('close'))));
+        },
+        { capture: true, once: true },
+      );
+    });
     await settings.locator('.task-item').first().click();
     await expect(settings).toBeHidden();
     await expect(approve).toBeEnabled();
