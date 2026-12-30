@@ -1,3 +1,4 @@
+import { templateScopeSchema, templateParameters } from './library.js';
 import { randomUUID } from 'node:crypto';
 import { basename, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -208,8 +209,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async begin(request: StartRunRequest, link?: ChildLink, graph?: GraphState): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
     restrictPlanning(agent);
+    const template = request.templateScope && templateScopeSchema.parse(request.templateScope);
+    if (template) {
+      agent.spec.tools.allow = agent.spec.tools.allow.filter((tool) => template.tools.some((name) => name === tool));
+      if (!agent.spec.tools.allow.length) throw Error('No tools in common with the template');
+      if (template.pattern) templateParameters(template.pattern);
+      const fields = [template.criteria, template.pattern?.goal, template.pattern?.criteria];
+      if (fields.some((field) => field && this.sanitize(field) !== field)) throw Error('Remove credentials from template');
+    }
     const extras =
-      agent.metadata.id === 'coding-assistant'
+      !template && agent.metadata.id === 'coding-assistant'
         ? [...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])]
         : [];
     const tools = extras.length ? new ToolRuntime([...this.options.tools, ...extras], this.options.writes?.lock) : this.tools;
@@ -255,9 +264,19 @@ export class DefaultAgentRuntime implements AgentRuntime {
       createdAt: now,
       updatedAt: now,
     };
-    const reference = request.reference ? this.sanitize(request.reference) : '';
+    const reference = (request.reference ? this.sanitize(request.reference) : '') +
+      (template?.criteria ? '\nAcceptance criteria (no additional permissions): ' + JSON.stringify(template.criteria) + '\n' : '');
     const initial: NewRunEvent[] = [
-      { type: 'run.started', actor: 'system', payload: { goal, agent } },
+      {
+        type: 'run.started',
+        actor: 'system',
+        payload: {
+          goal,
+          agent,
+          ...(template ? { criteria: template.criteria } : {}),
+          ...(template?.pattern ? { pattern: template.pattern } : {}),
+        },
+      },
       { type: 'message.user', actor: 'user', payload: { content: goal, ...(reference ? { reference } : {}) } },
     ];
     if (graph) initial.push(...graphEvents(graph));

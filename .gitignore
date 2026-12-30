@@ -20,3 +20,9 @@ release/
 evals/evaluation*.json
 evals/readonly.json
 evals/supervisor*.json
+
+# Local release credentials
+*.p12
+*.pfx
+*.p8
+*.keychain-db

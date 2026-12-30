@@ -266,7 +266,8 @@ test('preview trusted references, clarify a plan, execute with approval and rest
     await button('Review changes').click();
     await win.locator('.file-change summary').click();
     await expect(win.locator('.file-change pre')).toContainText('-Edited draft');
-    await win.evaluate(() => {
+    const systemClipboard = process.env.JOYMIND_TEST_CLIPBOARD === '1' && process.env.GITHUB_ACTIONS === 'true';
+    if (!systemClipboard) await win.evaluate(() => {
       Object.defineProperty(navigator, 'clipboard', {
         value: {
           writeText: async (text: string) => {
@@ -276,7 +277,10 @@ test('preview trusted references, clarify a plan, execute with approval and rest
       });
     });
     await button('Copy PR draft').click();
-    expect(await win.locator('body').getAttribute('data-copied')).toContain('## Changes');
+    if (systemClipboard) {
+      await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toContain('## Changes');
+      console.log('System clipboard verified');
+    } else expect(await win.locator('body').getAttribute('data-copied')).toContain('## Changes');
     await expect(win.getByText('Copied', { exact: true })).toBeVisible();
     await button('Restore file').click();
     await button('Confirm restore').click();
@@ -732,5 +736,64 @@ test('Super Agent resumes after application restart without reusing the old appr
     await expect(readFile(join(dir, 'note.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
   } finally {
     await restarted.close();
+  }
+});
+
+test('turn a successful task into a bounded template, reload, preview presets and reapply', async () => {
+  const { dir, launch } = await prepare([
+    [{ type: 'text_delta', text: 'Initial report' }],
+    [{ type: 'text_delta', text: 'Reused report' }],
+  ]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    const goal = win.getByLabel('Goal', { exact: true });
+    await goal.fill('Read sample.txt');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await expect(win.getByText('Initial report', { exact: true })).toBeVisible();
+    await win.locator('.workspace-library summary').click();
+    const menu = win.getByLabel('Select template', { exact: true });
+    await menu.selectOption({ label: 'Repository review' });
+    await expect(win.getByText('Required tools · fs.read, fs.list, fs.search')).toBeVisible();
+    await menu.selectOption({ label: 'Organize sources' });
+    await expect(win.getByLabel('{{topic}}', { exact: true })).toBeVisible();
+    await win.getByRole('button', { name: 'From completed task' }).click();
+    const text = win.getByLabel('Template goal', { exact: true });
+    await expect(text).toHaveValue('Read sample.txt');
+    await text.fill('Read {{file}}');
+    await win.getByLabel('Template acceptance criteria').fill('Report on {{file}}');
+    for (const box of await win.locator('.template-tools label').all())
+      if ((await box.innerText()).trim() !== 'fs.read') await box.locator('input').uncheck();
+    await win.getByLabel('Template name', { exact: true }).fill('Reader');
+    await win.getByRole('button', { name: 'Save template' }).click();
+    await expect(win.getByText('Template saved', { exact: true })).toBeVisible();
+    await win.reload();
+    await win.locator('.workspace-library summary').click();
+    await menu.selectOption({ label: 'Reader' });
+    await win.getByLabel('{{file}}', { exact: true }).fill('example.txt');
+    await win.getByRole('button', { name: 'Apply to draft' }).click();
+    await expect(goal).toHaveValue('Read example.txt');
+    await expect(win.locator('.template-limits')).toContainText('Report on example.txt');
+    await win.getByRole('button', { name: 'Start task' }).click();
+    await expect(win.getByText('Reused report', { exact: true })).toBeVisible();
+    await win.locator('.workspace-library summary').click();
+    await win.getByRole('button', { name: 'From completed task' }).click();
+    await expect(text).toHaveValue('Read {{file}}');
+    await expect(win.getByLabel('Template acceptance criteria')).toHaveValue('Report on {{file}}');
+    await expect(win.locator('.template-tools input')).toHaveCount(1);
+    const ctx = await createJoymindRuntime({ dbPath: join(dir, 'db') });
+    try {
+      const [second, first] = await ctx.runtime.listRuns(2);
+      expect(second!.sessionId).not.toBe(first!.sessionId);
+      const events = await ctx.store.listEvents(second!.id);
+      expect(events[0]?.payload).toMatchObject({
+        agent: { spec: { tools: { allow: ['fs.read'] } } },
+        criteria: 'Report on example.txt',
+      });
+    } finally {
+      await ctx.close();
+    }
+  } finally {
+    await app.close();
   }
 });

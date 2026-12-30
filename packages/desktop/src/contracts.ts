@@ -1,4 +1,4 @@
-import { supervisorSchema, selectionSchema, budgetSchema, permissionModeSchema } from '@joymind/core';
+import { templateScopeSchema, supervisorSchema, selectionSchema, budgetSchema, permissionModeSchema } from '@joymind/core';
 import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
 import { serverSchema } from '@joymind/runtime';
@@ -6,6 +6,7 @@ import { serverSchema } from '@joymind/runtime';
 export const channels = {
   supervise: 'joymind:graph:start',
   graph: 'joymind:graph:get',
+  templateSource: 'joymind:template:source',
   library: 'joymind:library',
   data: 'joymind:data',
   inspect: 'joymind:inspect',
@@ -75,6 +76,7 @@ export const projectPreviewSchema = referenceSchema.extend({ workspacePath: z.st
 export const startRunSchema = z
   .object({
     sessionId: runIdSchema.optional(),
+    templateScope: templateScopeSchema.optional(),
     pack:selectionSchema.optional(), extensionProvider:selectionSchema.optional(),
     memoryRevision:z.string().uuid().optional(),pageId:z.string().uuid().optional(),
     delegated: z.boolean().optional(),

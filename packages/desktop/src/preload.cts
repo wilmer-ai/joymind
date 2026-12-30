@@ -116,6 +116,7 @@ function unsubscribe(id: string): void {
 }
 
 contextBridge.exposeInMainWorld('joymind', {
+  templateSource:(input:unknown)=>ipcRenderer.invoke('joymind:template:source',input),
   library:(input:unknown)=>ipcRenderer.invoke('joymind:library',input),
   data:(input:unknown)=>ipcRenderer.invoke('joymind:data',input),
   inspect:(input:unknown)=>ipcRenderer.invoke('joymind:inspect',input),

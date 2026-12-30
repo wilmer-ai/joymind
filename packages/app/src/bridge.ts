@@ -57,8 +57,9 @@ export interface Preferences {
   showToolTimeline: boolean;
 }
 
-import type {Library,LibraryRequest,DiagnosticInput,PageInput,PagePreview,Selection} from '@joymind/core';
+import type { TaskTemplate, TemplateScope, Library, LibraryRequest, DiagnosticInput, PageInput, PagePreview, Selection } from '@joymind/core';
 export interface StartRunInput {
+  templateScope?: TemplateScope;
   pack?:Selection;extensionProvider?:Selection;memoryRevision?:string;pageId?:string;
   reference?: { sources: string[]; instructions: boolean; digest: string };
   plan?: { id: string; scope: string; criteria: string };
@@ -131,6 +132,7 @@ export interface BackgroundState {
 export interface JoymindBridge {
   supervise: AgentRuntime['supervise'];
   graph: AgentRuntime['graph'];
+  templateSource(input: { root: string; runId: string }): Promise<TaskTemplate>;
   library(input: LibraryRequest): Promise<Library>;
   data(
     input: { action: 'backup' | 'restore' } | { action: 'outputs'; id: string } | { action: 'export'; request: DiagnosticInput },

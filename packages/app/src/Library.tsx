@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { instantiate, parameters } from '@joymind/core/library';
+import { starterTemplates, templateTools, templateParameters, renderTemplate } from '@joymind/core/library';
 import type { Library, LibraryRequest, TaskTemplate, PagePreview, PageInput, Selection } from '@joymind/core';
 import type { JoymindBridge } from './bridge';
 import { errorMessage } from './bridge';
@@ -253,8 +253,9 @@ export interface Extras {
   extensionProvider?: Selection;
 }
 type ToolsProps = Common & {
+  sourceId: string | undefined;
   draft: Omit<TaskTemplate, 'name'>;
-  apply: (t: TaskTemplate) => void;
+  apply: (t: TaskTemplate, source: TaskTemplate) => void;
   extras: Extras;
   change: (e: Extras) => void;
   local: boolean;
@@ -379,66 +380,124 @@ export function WorkspaceTools(props: ToolsProps) {
   );
 }
 
-function Templates({ zh, root, bridge, draft, apply, items, update, local }: ToolsProps & Shelf) {
+function Templates({ zh, root, bridge, draft, sourceId, apply, items, update, local }: ToolsProps & Shelf) {
   const { busy, run, feedback } = useOperation();
   const [name, setName] = useState('');
+  const [key, setKey] = useState('');
+  const [edit, setEdit] = useState<TaskTemplate>();
+  const [ceiling, setCeiling] = useState<TaskTemplate['tools']>();
   const [values, setValues] = useState(new Map<string, string>());
-  const [permission, restore] = useState(false);
-  const selected = items.templates.find((t) => t.name === name.trim());
-  function select(name: string) {
-    setName(name);
+  const [restore, setRestore] = useState(false);
+  const starters = starterTemplates(zh);
+  const saved = items.templates.find((t) => t.revision === key);
+  const selected = saved ?? starters.find((_, i) => key === 'starter-' + i);
+  const owner = edit ?? draft;
+  const limit = ceiling ?? (key ? undefined : draft.tools);
+  const available = templateTools(owner.agent).filter((tool) => !limit || limit.includes(tool));
+  const tools = available.filter((tool) => !owner.tools || owner.tools.includes(tool));
+  const dirty =
+    !!selected &&
+    (owner.goal !== selected.goal ||
+      owner.criteria !== selected.criteria ||
+      JSON.stringify(owner.tools) !== JSON.stringify(selected.tools));
+
+  function choose(next: string) {
+    const entry = items.templates.find((t) => t.revision === next) ?? starters.find((_, i) => next === 'starter-' + i);
+    setKey(next);
+    setName(items.templates.some((t) => t.revision === next) ? entry!.name : '');
+    setCeiling(entry?.tools);
+    setEdit(entry);
     setValues(new Map());
-    restore(false);
+    setRestore(false);
   }
-  function save(remove: boolean) {
+  function change(patch: Partial<TaskTemplate>) {
+    setEdit({ ...owner, name, ...patch });
+  }
+  function fromRun() {
+    if (!sourceId) return;
     run(async () => {
-      const id = name.trim();
-      update(
-        await bridge.library({
-          root,
-          action: 'template',
-          name: id,
-          revision: selected?.revision ?? null,
-          value: remove ? null : { ...draft, name: id },
-        }),
-      );
-      select(remove ? '' : id);
+      const snapshot = await bridge.templateSource({ root, runId: sourceId });
+      choose('');
+      setCeiling(snapshot.tools);
+      setEdit(snapshot);
+      return zh
+        ? '已提取目标、预算和工具上限。修改参数与验收说明后保存。'
+        : 'Review the goal, tool limits and acceptance criteria before saving.';
+    });
+  }
+  function save(remove = false) {
+    run(async () => {
+      const id = remove ? saved!.name : name.trim();
+      const value = {
+        name: id,
+        agent: owner.agent,
+        permissionMode: owner.permissionMode,
+        goal: owner.goal,
+        budget: owner.budget,
+        tools,
+        criteria: owner.criteria ?? '',
+      };
+      const next = await bridge.library({
+        root,
+        action: 'template',
+        name: id,
+        revision: saved?.name === id ? saved.revision : null,
+        value: remove ? null : value,
+      });
+      update(next);
+      const t = next.templates.find((t) => t.name === id);
+      setCeiling(t?.tools);
+      setKey(t?.revision ?? '');
+      setName(t?.name ?? '');
+      setEdit(t);
+      setValues(new Map());
+      setRestore(false);
       return remove ? (zh ? '已删除' : 'Deleted') : zh ? '模板已保存' : 'Template saved';
     });
   }
+  const preview = selected && (selected.tools ?? templateTools(selected.agent));
+  const actual = preview?.filter((tool) => !local || templateTools('reviewer').includes(tool));
   return (
     <fieldset disabled={busy}>
       <legend>{zh ? '任务模板' : 'Task templates'}</legend>
-      <p>
-        {zh
-          ? '保存当前目标、内置 Agent、预算和权限偏好。使用 {{name}} 标出参数。'
-          : 'Save the current goal, built-in agent, budget and permission preference. Use {{name}} for parameters.'}
-      </p>
       <div className="library-row">
-        <select aria-label={zh ? '选择模板' : 'Select template'} value={selected?.name ?? ''} onChange={(e) => select(e.target.value)}>
-          <option value="">{zh ? '新模板' : 'New template'}</option>
+        <select aria-label={zh ? '选择模板' : 'Select template'} value={key} onChange={(e) => choose(e.target.value)}>
+          <option value="">{zh ? '当前草稿' : 'Current draft'}</option>
+          <optgroup label={zh ? '内置只读模板' : 'Built-in · read only'}>
+            {starters.map((t, i) => (
+              <option key={i} value={'starter-' + i}>
+                {t.name}
+              </option>
+            ))}
+          </optgroup>
           {items.templates.map((t) => (
-            <option key={t.name}>{t.name}</option>
+            <option key={t.revision} value={t.revision}>
+              {t.name}
+            </option>
           ))}
         </select>
-        <input
-          placeholder={zh ? '模板名称' : 'Template name'}
-          aria-label={zh ? '模板名称' : 'Template name'}
-          value={name}
-          maxLength={64}
-          onChange={(e) => select(e.target.value)}
-        />
-        <button type="button" className="button secondary" disabled={!name.trim() || !draft.goal.trim()} onClick={() => save(false)}>
-          {selected ? (zh ? '更新模板' : 'Update template') : zh ? '保存模板' : 'Save template'}
-        </button>
+        {sourceId && (
+          <button type="button" className="button secondary" onClick={fromRun}>
+            {zh ? '从成功任务提取' : 'From completed task'}
+          </button>
+        )}
       </div>
       {selected && (
         <>
           <pre>{selected.goal}</pre>
+          {selected.criteria && (
+            <p>
+              {zh ? '验收说明' : 'Acceptance criteria'} · {selected.criteria}
+            </p>
+          )}
           <p>
-            {selected.agent} · {selected.permissionMode} · {selected.budget.maxSteps} steps · {selected.budget.maxTokens} tokens
+            {selected.agent} · {selected.budget.maxSteps} {zh ? '步' : 'steps'} · {selected.budget.maxTokens} tokens
           </p>
-          {parameters(selected.goal).map((k) => (
+          <p>
+            {zh ? '所需工具' : 'Required tools'} · {actual?.join(', ') || '—'}
+          </p>
+          {dirty && <p role="status">{zh ? '保存修改后才能应用。' : 'Save your changes before applying.'}</p>}
+          {templateParameters(selected).map((k) => (
             <label key={k}>
               {k}
               <input
@@ -451,7 +510,7 @@ function Templates({ zh, root, bridge, draft, apply, items, update, local }: Too
           ))}
           {!local && selected.permissionMode !== 'ask' && (
             <label>
-              <input type="checkbox" checked={permission} onChange={(e) => restore(e.target.checked)} />
+              <input type="checkbox" checked={restore} onChange={(e) => setRestore(e.target.checked)} />
               {zh ? '沿用权限偏好，仍需单独委托' : 'Restore permission preference, without delegation'}
             </label>
           )}
@@ -459,24 +518,91 @@ function Templates({ zh, root, bridge, draft, apply, items, update, local }: Too
             <button
               type="button"
               className="button secondary"
+              disabled={dirty || !actual?.length}
               onClick={() =>
                 run(async () =>
-                  apply({
-                    ...selected,
-                    goal: instantiate(selected.goal, values),
-                    permissionMode: permission && !local ? selected.permissionMode : 'ask',
-                  }),
+                  apply(
+                    { ...renderTemplate(selected, values), permissionMode: restore && !local ? selected.permissionMode : 'ask' },
+                    selected,
+                  ),
                 )
               }
             >
               {zh ? '应用到草稿' : 'Apply to draft'}
             </button>
-            <button type="button" className="button ghost" onClick={() => save(true)}>
-              {zh ? '删除模板' : 'Delete template'}
-            </button>
+            {saved && (
+              <button type="button" className="button ghost" onClick={() => save(true)}>
+                {zh ? '删除模板' : 'Delete template'}
+              </button>
+            )}
           </div>
         </>
       )}
+      <div className="template-editor">
+        <b>{saved ? (zh ? '编辑已保存的模板' : 'Edit saved template') : zh ? '另存为工作区模板' : 'Save a workspace template'}</b>
+        <p>
+          {zh
+            ? '目标和验收说明中可使用 {{name}} 参数。只保存下列设置，不复制对话、附件或授权。'
+            : 'Use {{name}} in the goal or checks. No transcripts, references or grants are saved.'}
+        </p>
+        {edit && (
+          <label>
+            {zh ? '模板目标' : 'Template goal'}
+            <textarea
+              aria-label={zh ? '模板目标' : 'Template goal'}
+              value={owner.goal}
+              maxLength={20000}
+              onChange={(e) => change({ goal: e.target.value })}
+            />
+          </label>
+        )}
+        <label>
+          {zh ? '模板验收说明' : 'Template acceptance criteria'}
+          <textarea
+            aria-label={zh ? '模板验收说明' : 'Template acceptance criteria'}
+            maxLength={2000}
+            value={owner.criteria ?? ''}
+            onChange={(e) => change({ criteria: e.target.value })}
+          />
+        </label>
+        <p>
+          {owner.agent} · {owner.permissionMode} · {owner.budget.maxSteps} {zh ? '步' : 'steps'} · {owner.budget.maxTokens} tokens
+        </p>
+        <div className="template-tools">
+          {available.map((tool) => (
+            <label key={tool}>
+              <input
+                type="checkbox"
+                checked={tools.includes(tool)}
+                onChange={(e) => change({ tools: e.target.checked ? [...tools, tool] : tools.filter((k) => k !== tool) })}
+              />
+              {tool}
+            </label>
+          ))}
+        </div>
+        <div className="library-row">
+          <input
+            placeholder={zh ? '模板名称' : 'Template name'}
+            aria-label={zh ? '模板名称' : 'Template name'}
+            value={name}
+            maxLength={64}
+            onChange={(e) => setName(e.target.value)}
+          />
+          <button
+            type="button"
+            className="button secondary"
+            disabled={!name.trim() || !owner.goal.trim() || !tools.length}
+            onClick={() => save()}
+          >
+            {saved?.name === name.trim() ? (zh ? '更新模板' : 'Update template') : zh ? '保存模板' : 'Save template'}
+          </button>
+          {edit && !selected && (
+            <button className="button ghost" type="button" onClick={() => choose('')}>
+              {zh ? '重置' : 'Reset'}
+            </button>
+          )}
+        </div>
+      </div>
       {feedback}
     </fieldset>
   );

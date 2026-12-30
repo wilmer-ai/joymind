@@ -41,7 +41,7 @@
     "directories": { "output": "release" },
     "win": { "target": "nsis" },
     "mac": { "target": "dmg", "identity": null },
-    "linux": { "target": "AppImage" },
+    "linux": { "target": "AppImage", "executableName": "joymind", "category": "Development" },
     "artifactName": "Joymind-${version}-${os}-${arch}.${ext}"
   }
 }

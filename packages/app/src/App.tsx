@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import type { FormEvent, KeyboardEvent } from 'react';
-import type { Budget, HistoryTarget, HistoryPreview, RunCommand, RunSnapshot, RunStatus } from '@joymind/core';
+import { templateTools } from '@joymind/core/library';
+import type { TemplateScope, Budget, HistoryTarget, HistoryPreview, RunCommand, RunSnapshot, RunStatus } from '@joymind/core';
 import type { JoymindBridge, Locale, Preferences, ProviderDefinition, ProviderId, SecretSettings, StartRunInput } from './bridge';
 import { errorMessage } from './bridge';
 import { I18nProvider, systemLocale, useI18n } from './i18n';
@@ -429,6 +430,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const zh = locale === 'zh-CN';
   const [reconnect, setReconnect] = useState(0);
   const [agent, setAgent] = useState<'coding-assistant'|'reviewer'|'planner'>('coding-assistant');
+  const [applied, setApplied] = useState<TemplateScope & { originalGoal: string; root: string }>();
   const [extras,setExtras]=useState<Extras>({});
   const custom=!!(extras.extensionProvider||extras.pack);
   const [libraryEpoch,refreshLibrary]=useState(0);
@@ -475,6 +477,12 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     setReference(undefined);
     setDraft(newDraft());
   }, [form.workspacePath]);
+  useEffect(() => {
+    if (applied && (applied.root !== form.workspacePath || sessionId)) {
+      setApplied(undefined);
+      setForm(f => ({ ...f, goal: '', permissionMode: 'ask' }));
+    }
+  }, [form.workspacePath, sessionId, applied]);
   useEffect(() => {
     if (sessionId || local || custom) setMulti(false);
   }, [sessionId, local, custom]);
@@ -697,6 +705,11 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   async function startRun(event?: FormEvent, execution?: Execution) {
     event?.preventDefault();
     const goal = execution?.text ?? form.goal.trim();
+    const scope = applied && !execution ? {
+      tools: applied.tools,
+      criteria: applied.criteria,
+      ...(goal === applied.originalGoal && applied.pattern ? { pattern: applied.pattern } : {}),
+    } : undefined;
     const root = execution ? navigation.workspaces.find(w => w.id === selectedRun?.snapshot?.workspaceId)?.rootPath : form.workspacePath.trim();
     if (!root) { setGlobalError(t.workflow.chooseRoot); return; }
     if ((local||custom) && execution) {
@@ -726,6 +739,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
           : await bridge.startRun({
               ...form,
               ...(!execution ? extras : {}),
+              ...(scope ? { templateScope: scope } : {}),
               agent: execution ? 'coding-assistant' : custom ? 'reviewer' : agent,
               budget,
               permissionMode: execution || planning || custom ? 'ask' : form.permissionMode,
@@ -747,6 +761,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         }
         setExtras({});
         refreshLibrary((v) => v + 1);
+        setApplied(undefined);
         setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
         if (reference) { setReference(undefined); setReferenceVersion(n => n + 1); }
       } else {
@@ -969,7 +984,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             <button
               type="button"
               className="button secondary plan-toggle"
-              disabled={local || custom || !!sessionId}
+              disabled={local || custom || !!sessionId || !!applied}
               aria-pressed={supervised}
               onClick={() => {
                 setMulti(!supervised);
@@ -1143,7 +1158,17 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 bridge={bridge}
                 zh={zh}
                 local={local}
-                draft={{ goal: form.goal, budget, agent, permissionMode: planning || custom ? 'ask' : form.permissionMode }}
+                sourceId={
+                  selectedRun?.snapshot?.status === 'completed' &&
+                  selectedRun.snapshot.mode === 'single' &&
+                  ['coding-assistant', 'reviewer', 'planner'].includes(selectedRun.snapshot.agentDefinitionId)
+                    ? selectedRun.snapshot.id
+                    : undefined
+                }
+                draft={{
+                  ...(applied ? { tools: applied.tools, criteria: applied.criteria } : {}),
+                  goal: form.goal, budget, agent, permissionMode: planning || custom ? 'ask' : form.permissionMode,
+                }}
                 extras={extras}
                 change={(next) => {
                   if (next.pack || next.extensionProvider) {
@@ -1157,8 +1182,18 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                   }
                   setExtras(next);
                 }}
-                apply={(t) => {
+                apply={(t, source) => {
+                  setSessionId('');
                   setExtras({});
+                  setReference(undefined);
+                  setReferenceVersion((n) => n + 1);
+                  setApplied({
+                    tools: t.tools ?? templateTools(t.agent),
+                    criteria: t.criteria ?? '',
+                    root: form.workspacePath,
+                    originalGoal: t.goal,
+                    pattern: { goal: source.goal, criteria: source.criteria ?? '' },
+                  });
                   setAgent(local ? 'reviewer' : t.agent);
                   setBudget(t.budget);
                   setDelegated(false);
@@ -1166,6 +1201,20 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                   goalInputRef.current?.focus();
                 }}
               />
+              {applied && (
+                <section className="template-limits">
+                  <b>{zh ? '本次工具上限' : 'Tool limit'}</b> · {' '}
+                  {applied.tools.filter((tool) => templateTools(local || custom ? 'reviewer' : agent).includes(tool)).join(', ') || '—'}
+                  {applied.criteria && <p>{zh ? '验收说明' : 'Acceptance criteria'} · {applied.criteria}</p>}
+                  <button type="button" className="button ghost" onClick={() => {
+                    setApplied(undefined);
+                    setDelegated(false);
+                    setForm((f) => ({ ...f, goal: '', permissionMode: 'ask' }));
+                  }}>
+                    {zh ? '清除模板草稿' : 'Clear template draft'}
+                  </button>
+                </section>
+              )}
               <ProjectFiles
                 key={form.workspacePath + ':' + referenceVersion}
                 root={form.workspacePath.trim()}

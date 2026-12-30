@@ -1,3 +1,4 @@
+import type { TemplateScope } from './library.js';
 import type { GraphState, MergeView, SuperviseRequest } from './graph.js';
 import { z } from 'zod';
 
@@ -160,6 +161,8 @@ export interface ExtensionRegistry {
   provider(id:string):ModelProvider|undefined;
 }
 export interface StartRunRequest {
+  /** Explicit built-in tool ceiling. Templates never reattach dynamic tools. */
+  templateScope?: TemplateScope;
   workspaceMemory?: string;
   reference?: string;
   workspacePath: string;

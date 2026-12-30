@@ -1,0 +1,56 @@
+name: Linux AppImage acceptance
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  appimage:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: pnpm --filter @joymind/desktop exec node -e "require('electron')"
+      - name: Prepare desktop services
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb xauth dbus-x11 gnome-keyring libsecret-1-0 libgtk-3-0t64 libasound2t64 libnss3
+      - name: Build offline CLI and x64 AppImage
+        run: |
+          pnpm release:check
+          pnpm --filter @joymind/desktop dist:cli
+          pnpm --filter @joymind/desktop exec tsx scripts/release.ts desktop
+          pnpm --filter @joymind/desktop exec electron-builder --linux AppImage --x64 --publish never
+      - name: Test the extracted AppImage and actual clipboard in a disposable display
+        run: |
+          set -eo pipefail
+          image=$(realpath packages/desktop/release/*.AppImage)
+          chmod +x "$image"
+          sha256sum "$image" > linux-acceptance.log
+          (cd "$RUNNER_TEMP" && "$image" --appimage-extract >/dev/null)
+          root="$RUNNER_TEMP/squashfs-root"
+          export JOYMIND_EXECUTABLE=$(realpath "$root/joymind")
+          test -x "$JOYMIND_EXECUTABLE"
+          test -x "$root/AppRun"
+          export JOYMIND_TEST_CLIPBOARD=1
+          xvfb-run -a dbus-run-session -- bash -euc '
+            export XDG_RUNTIME_DIR=$(mktemp -d)
+            export XDG_CURRENT_DESKTOP=GNOME
+            eval "$(openssl rand -hex 24 | gnome-keyring-daemon --unlock --components=secrets)"
+            pnpm test:packaged
+          ' 2>&1 | tee -a linux-acceptance.log
+          grep -F 'System clipboard verified' linux-acceptance.log
+          test "$(grep -c '^{"test":' linux-acceptance.log)" -ge 26
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: linux-acceptance
+          path: linux-acceptance.log

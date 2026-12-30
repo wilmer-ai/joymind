@@ -2,8 +2,25 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, it, expect } from 'vitest';
-import { defaultAgent, selectAgent, instantiate, parameters, type AgentDefinition } from '@joymind/core';
-import { library, currentNotes, createJoymindRuntime, diagnostic, exportDiagnostic, type JoymindRuntimeContext } from './index.js';
+import {
+  defaultAgent,
+  selectAgent,
+  starterTemplates,
+  renderTemplate,
+  templateParameters,
+  instantiate,
+  parameters,
+  type AgentDefinition,
+} from '@joymind/core';
+import {
+  library,
+  templateFromRun,
+  currentNotes,
+  createJoymindRuntime,
+  diagnostic,
+  exportDiagnostic,
+  type JoymindRuntimeContext,
+} from './index.js';
 
 let root: string, ctx: JoymindRuntimeContext;
 const demo = await readFile(new URL('../../../examples/extensions/uppercase.json', import.meta.url), 'utf8');
@@ -168,4 +185,96 @@ it('does not reinstate permission if disabled during module validation', async (
   await ctx.extensions.change(entry.id, entry.revision, 'disable');
   await expect(pending).rejects.toThrow();
   expect(ctx.extensions.tools()).toEqual([]);
+});
+
+it('offers two read-only recipes, rendering shared goal and criteria parameters exactly once', () => {
+  for (const zh of [true, false]) {
+    const presets = starterTemplates(zh);
+    expect(presets).toHaveLength(2);
+    for (const t of presets) {
+      expect(t.tools).toEqual(['fs.read', 'fs.list', 'fs.search']);
+      expect(t.agent).toBe('reviewer');
+      const params = templateParameters(t);
+      expect(params).toHaveLength(2);
+      expect(() => renderTemplate(t, new Map())).toThrow(/Missing/);
+      const result = renderTemplate({ ...t, criteria: 'check {{file}}' }, new Map([...params, 'file'].map((k) => [k, '{{once}}'])));
+      expect(result.criteria).toBe('check {{once}}');
+    }
+  }
+});
+it('reuses a completed built-in run without grants, raw inputs, tool expansion or transcript', async () => {
+  const agent = selectAgent('coding-assistant');
+  agent.spec.permissions.mode = 'auto';
+  agent.spec.budget.maxSteps = 7;
+  await install();
+  const run = await ctx.runtime.start({
+    agent,
+    workspacePath: root,
+    goal: 'Review {{file}}',
+    reference: 'private attachment',
+    templateScope: { tools: ['fs.read'], criteria: 'Verify {{file}}' },
+  });
+  for await (const p of ctx.runtime.pages(run.id)) void p;
+  const value = await templateFromRun(ctx, { root, runId: run.id });
+  expect(value).toMatchObject({
+    goal: run.goal,
+    tools: ['fs.read'],
+    criteria: 'Verify {{file}}',
+    permissionMode: 'ask',
+    budget: { maxSteps: 7 },
+  });
+  expect(JSON.stringify(value)).not.toContain('private attachment');
+  expect(templateParameters(value)).toEqual(['file']);
+  expect(renderTemplate(value, new Map([['file', 'notes']])).criteria).toBe('Verify notes');
+  await expect(templateFromRun(ctx, { root: root + '2', runId: run.id })).rejects.toThrow(/workspace/);
+  const save = { action: 'template', root, revision: null, name: 'Scoped' };
+  for (const extra of [
+    { criteria: 'password=abc12345' },
+    { criteria: '{{bad-name}}' },
+    { tools: ['fs.read', 'fs.read'] },
+    { tools: ['mcp.unsafe'] },
+    { agent: 'reviewer', tools: ['fs.write'] },
+  ])
+    expect(() => library(ctx, { ...save, value: { ...value, name: 'Scoped', ...extra } })).toThrow();
+  const recorded = library(ctx, { ...save, value: { ...value, name: 'Scoped' } }).templates[0]!;
+  expect(renderTemplate(recorded, new Map([['file', 'notes']])).tools).toEqual(['fs.read']);
+});
+it('rejects redacted tasks, failed runs and empty tool intersections', async () => {
+  const agent = selectAgent('reviewer');
+  const request = { agent, workspacePath: root, goal: 'password=should-not-store' };
+  await expect(ctx.runtime.start({ ...request, templateScope: { tools: ['shell.exec'], criteria: '' } })).rejects.toThrow(/common/);
+  const run = await ctx.runtime.start(request);
+  for await (const p of ctx.runtime.pages(run.id)) void p;
+  await expect(templateFromRun(ctx, { root, runId: run.id })).rejects.toThrow(/redacted/);
+  ctx.runtime.registerProvider('scripted', {
+    capabilities: async () => ({ streaming: true, toolCalling: true, structuredOutput: false, vision: false }),
+    async *stream() {
+      yield { type: 'text_delta', text: 'partial' };
+      throw Error('interrupted stream');
+    },
+  });
+  const failed = await ctx.runtime.start({ ...request, goal: 'fail' });
+  for await (const p of ctx.runtime.pages(failed.id)) void p;
+  expect((await ctx.runtime.get(failed.id)).status).toBe('failed');
+  await expect(templateFromRun(ctx, { root, runId: failed.id })).rejects.toThrow(/completed/);
+});
+
+it('blocks out-of-template writes even under autonomous delegation', async () => {
+  const agent = selectAgent('coding-assistant');
+  agent.spec.permissions.mode = 'autonomous';
+  ctx.runtime.registerProvider('scripted', {
+    capabilities: async () => ({ streaming: true, toolCalling: true, structuredOutput: false, vision: false }),
+    async *stream() {
+      yield { type: 'tool_call', call: { id: 'out', name: 'fs.write', arguments: { path: 'outside.txt', content: 'blocked' } } };
+    },
+  });
+  const scope = { tools: ['fs.read'] as ['fs.read'], criteria: 'Report only' };
+  const input = { agent, workspacePath: root, goal: 'Read only' };
+  await expect(
+    ctx.runtime.start({ ...input, templateScope: { ...scope, pattern: { goal: 'password=secret-value', criteria: '' } } }),
+  ).rejects.toThrow(/credential/);
+  const run = await ctx.runtime.start({ ...input, templateScope: scope });
+  for await (const event of ctx.runtime.pages(run.id)) void event;
+  expect((await ctx.store.listEvents(run.id)).map((e) => e.type)).toContain('permission.denied');
+  await expect(readFile(join(root, 'outside.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
 });

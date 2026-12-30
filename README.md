@@ -63,7 +63,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 1. 选择工作区，在「设置 → 工作区与扩展」安装 [uppercase.json](./examples/extensions/uppercase.json) 或 [reviewer.json](./examples/extensions/reviewer.json)，检查权限并点击启用。升级、重启后需重新启用。前者提供一个逐次审批的文本工具和一个用于演示的本地大写转换 Provider。后者提供只读文档审阅 Agent。
 2. 在同一页面手动保存项目笔记并设置有效期。展开「模板、记忆与网页验证」，可为本次任务附加记忆或选用只读 Agent 包。已有回复、历史与备份中可能保留被模型引用过的内容。
-3. 在目标中填写例如「检查 {{file}} 的拼写」，保存为模板。再次使用时填写参数，应用到草稿并确认预算和权限。默认回到询问模式，不保存自主委托。
+3. 选择「仓库审查」或「资料整理」，先看所需工具。也可选中同一工作区的成功单任务，点「从成功任务提取」。在目标和验收说明里用 {{file}} 标注参数，按需缩小工具范围，命名并保存。填写参数后应用到新会话草稿，确认预算、验收说明与工具上限再启动。默认回到询问模式，不继承自主委托。
 4. 输入不含查询参数的公开 HTTPS 网址，或留空并选择本地 HTML。可勾选展开折叠内容，通过标签、`#id` 或 `.class` 选择正文，输入预期文本。仅在验证通过且手动勾选后把预览发给模型。页面脚本和外部资源不加载。
 
 ### Super Agent 任务图
@@ -161,6 +161,8 @@ pnpm install
 pnpm build
 pnpm dev
 ```
+
+[版本收尾操作单](./docs/release-checklist.md)列出真实模型、原生桌面、Windows 签名和 macOS 公证步骤。`pnpm dist:mac:verify` 可在 Mac 上独立验证未签名 DMG。仅 `pnpm dist:mac:signed` 会提交 DMG 给 Apple 公证。
 
 在目标系统构建。产物在 `packages/desktop/release/`，命令均不发布到外部。
 

@@ -7,7 +7,7 @@ import { homedir } from 'node:os';
 import { join, relative, isAbsolute, resolve } from 'node:path';
 import { app, BrowserWindow, dialog, ipcMain, Menu, Notification, shell } from 'electron';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
-import {pageSchema,diagnosticSchema,librarySchema,planningAgent, agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
+import {templateSourceSchema,pageSchema,diagnosticSchema,librarySchema,planningAgent, agentDefinitionSchema, selectAgent, normalizeError, redactText } from '@joymind/core';
 import type { RunCommand } from '@joymind/core';
 import {
   OllamaProvider,
@@ -44,7 +44,7 @@ import { applicationMenuTemplate } from './menu.js';
 import type { MenuLocale } from './menu.js';
 import { PreferencesStore } from './preferences-store.js';
 import { ProviderSecretStore } from './secret-store.js';
-import {library,currentNotes,exportDiagnostic,backupDatabase,restoreDatabase,projectContext, reviewRun, undoFile } from '@joymind/runtime';
+import {templateFromRun,library,currentNotes,exportDiagnostic,backupDatabase,restoreDatabase,projectContext, reviewRun, undoFile } from '@joymind/runtime';
 import type { JoymindRuntimeContext } from '@joymind/runtime';
 
 type SecretProvider = RemoteProviderId;
@@ -271,6 +271,10 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     if (!owner || event.senderFrame !== event.sender.mainFrame) throw Error('Invalid caller');
     return owner;
   };
+  handle(channels.templateSource, templateSourceSchema, async (event, input) => {
+    ownerOf(event);
+    return templateFromRun(runtimeContext, input);
+  });
   handle(channels.library, librarySchema, async (event, input) => {
     const owner = ownerOf(event);
     const zh = activeLocale === 'zh-CN';
@@ -635,6 +639,7 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
       page = undefined;
     }
     return runtimeContext.runtime.start({
+      ...(input.templateScope ? { templateScope: input.templateScope } : {}),
       ...(workspaceMemory ? { workspaceMemory } : {}),
       workspacePath: input.workspacePath,
       ...(input.sessionId ? { sessionId: input.sessionId } : {}),
