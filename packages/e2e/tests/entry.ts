@@ -9,7 +9,12 @@ export const cliEntry = process.env.JOYMIND_CLI_ENTRY ?? resolve('../cli/dist/in
 export const electron = {
   async launch(options: Parameters<typeof _electron.launch>[0]) {
     if (exe && options?.executablePath !== exe) throw new Error('Refusing source fallback');
-    const application = await _electron.launch(options);
+    // Set Playwright's macOS keychain switch before packaged Electron initializes
+    // native storage. A different signing identity must not prompt for the user's keys.
+    const launchOptions = exe && process.platform === 'darwin'
+      ? { ...options, args: ['--use-mock-keychain', ...(options?.args ?? [])] }
+      : options;
+    const application = await _electron.launch(launchOptions);
     if (!exe) return application;
     try {
       const actual = await application.evaluate(({ app }) => ({

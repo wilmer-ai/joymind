@@ -6,6 +6,26 @@
 
 ## 1. macOS 正式分发 · E05
 
+### 复核已签名的安装包
+
+本次 macOS arm64 成品为 `Joymind-0.5.0-rc.1-mac-arm64.dmg`，两层 Apple 公证状态均为 `Accepted`。下面的摘要仅用于这份装订后的镜像。若浏览器重命名了文件，只需调整命令中的路径。
+
+拿到签名成品后无需重签，无需在测试机配置开发者证书。通过独立的可信渠道核对发布方记录的 SHA-256，以同一份 DMG 验收。以下命令从仓库根目录运行，使用已审阅的[只读检查脚本](../scripts/verify-macos-install.sh)。
+
+1. 用未安装过 Joymind 的同架构 Mac，从获授权的内部地址通过浏览器下载，保留下载隔离属性。在 Finder 打开镜像并将 Joymind 拖入“应用程序”。推出磁盘镜像。不要清除隔离属性或更改 Gatekeeper。
+2. 确认下方摘要对应本次签收后，再执行下列命令。脚本会校验 DMG、签名和 Gatekeeper，只读挂载镜像，核对已安装应用与镜像内应用的代码签名哈希。系统具备 `syspolicy_check` 时还检查分发策略。若安装在其他位置，可追加第三个参数指定完整的 Joymind.app 路径。
+
+```bash
+dmg="$HOME/Downloads/Joymind-0.5.0-rc.1-mac-arm64.dmg"
+bash scripts/verify-macos-install.sh "$dmg" 1d78415d44b970359976772ff84c5b7969d1f1dd08d730634d5f009376dc0a6a
+```
+
+3. 从 Finder 启动已安装应用，核对开发者与首次打开提示。在第 2 节的独立测试目录完成任务，退出重启后核对历史和文件。记录 macOS 版本、架构、镜像摘要、首次打开结果与重启结果。此步骤需要真实桌面操作。
+
+### 发布者重新构建时使用
+
+以下步骤仅适用于获得该次签名、公证授权的发布者。每次构建使用独立目录，避免将不同提交或架构的应用和公证回执混在一起。
+
 - [ ] **确认开发者归属。** 在计划用于签名的 Mac 上安装 Xcode，运行 `security find-identity -v -p codesigning`。确认有获授权的 Developer ID Application 身份、对应私钥及团队 ID。若复用另一产品的团队，先确认可用于 Joymind 并可向 Apple 提交 DMG。
 - [ ] **准备签名与公证。** 可用钥匙串中的身份，也可通过 `JOYMIND_MAC_P12_FILE` 和 `JOYMIND_MAC_PASSWORD_FILE` 指向仓库外的两个仅本人可读的绝对路径。后者是密码文件。下例使用钥匙串公证配置，已有配置可跳过存储步骤。交互输入 Apple 账号、团队及应用专用密码。团队 API 密钥方式可改用 `APPLE_API_KEY`（.p8 绝对路径）、`APPLE_API_KEY_ID` 和 `APPLE_API_ISSUER`，并取消设置 `JOYMIND_NOTARY_PROFILE`。
 
@@ -17,8 +37,9 @@ pnpm dist:mac:check
 pnpm dist:mac:signed
 ```
 
-- [ ] **核对产物。** `check` 只查本机配置。`signed` 验证公证授权后构建当前架构的签名应用和 DMG，通过安装包测试再提交 Apple。查看命令打印的独立输出目录，检查 `acceptance.log`、`notarization.json` 的 `Accepted`、装订票据验证和 Gatekeeper 对 DMG 与应用的评估结果。进入该目录运行 `shasum -a 256 -c SHA256SUMS`。失败时保留提交 ID，按 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)查询原因，重新构建后重新验收。`pnpm dist:mac:verify` 仅验证本地候选包。
-- [ ] **全新 Mac。** 用未装过 Joymind 的同架构 Mac，通过授权的内部下载地址用浏览器下载同一 DMG，保留系统下载隔离标记。核对 SHA-256，在 Finder 打开并拖入“应用程序”，从那里首次启动。不得通过清除隔离属性或关闭 Gatekeeper 绕过检查。完成第 2 节，退出重启后核对历史与文件。记录系统版本、开发者身份、首启提示及结果。其他架构单独验收。
+- [ ] **核对产物。** `check` 仅检查本机配置。`signed` 验证 Apple 授权并构建当前架构的应用，执行签名包测试，将应用 ZIP 提交公证，装订应用票据，再生成签名 DMG 并单独提交公证。检查 `signed-app.log` 和最终镜像的 `acceptance.log`。`app-notarization.json` 和 `notarization.json` 都须为 `Accepted`。两份 `*-log.json` 的任务 ID 和上传哈希分别对应同次提交的文件。
+- [ ] **核对最终摘要。** 在命令打印的独立目录运行 `shasum -a 256 -c SHA256SUMS`。Apple 回执对应装订前上传的字节，分发给用户的是装订后的镜像，使用 `SHA256SUMS` 里的最终值。若等待超时，先根据 `*-submission.json` 的 ID 向 Apple 查询状态，参阅 [Apple 公证流程](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)。`pnpm dist:mac:verify` 仅验证本地候选包。
+- [ ] **正式安装验收。** 由另一台 Mac 按上方“复核已签名的安装包”步骤核验，按架构单独记录结果。
 
 ## 2. 原生桌面核验 · N05、N06、N07
 

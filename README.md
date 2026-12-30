@@ -4,7 +4,7 @@ Joymind 是一个本地优先、模型无关、工具可扩展的 Agent 工具�
 
 项目采用“**核心自控、外围复用**”的路线：自行实现 Agent 循环、任务状态、权限、上下文和恢复机制，复用成熟的模型协议、SQLite 与桌面生态，并在统一运行时内支持可选的 Super Agent 编排。
 
-> **当前候选版 0.5.0-rc.1，完整 P0 尚未签收。** 已接入独立 CLI 分发、升级前自动备份和本地回归评测。Windows x64 CI 和 NSIS 安装、重启、升级与卸载已通过。候选安装包未签名，真实 API 验收待完成，详见[发布验收记录](./docs/release-0.5.0-rc.1.md)。现可试用本地 MCP、隔离扩展、Agent 包、工作区记忆、模板、网页验证与诊断导出。
+> **当前候选版 0.5.0-rc.1，完整 P0 尚未签收。** 已接入独立 CLI 分发、升级前自动备份和本地回归评测。Windows x64 CI 和 NSIS 安装、重启、升级与卸载已通过。macOS arm64 应用和 DMG 已分别签名及公证。全新 Mac 下载首装、Windows 正式签名与真实 API 验收待完成，详见[发布验收记录](./docs/release-0.5.0-rc.1.md)。现可试用本地 MCP、隔离扩展、Agent 包、工作区记忆、模板、网页验证与诊断导出。
 
 ## 文档入口
 
@@ -162,7 +162,7 @@ pnpm build
 pnpm dev
 ```
 
-[版本收尾操作单](./docs/release-checklist.md)列出真实模型、原生桌面、Windows 签名和 macOS 公证步骤。`pnpm dist:mac:verify` 可在 Mac 上独立验证未签名 DMG。仅 `pnpm dist:mac:signed` 会提交 DMG 给 Apple 公证。
+[版本收尾操作单](./docs/release-checklist.md)列出真实模型、原生桌面、Windows 签名和 macOS 公证步骤。`pnpm dist:mac:verify` 可在 Mac 上独立验证未签名 DMG。`pnpm dist:mac:signed` 仅供获授权的发布者使用，分别向 Apple 提交应用和 DMG 公证。已安装的用户可以按操作单核验镜像与应用。
 
 在目标系统构建。产物在 `packages/desktop/release/`，命令均不发布到外部。
 

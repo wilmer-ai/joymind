@@ -1,6 +1,6 @@
 # Joymind 0.5.0-rc.1 发布说明与验收记录
 
-> **2026-12-30 收尾**　[当前状态](../TASKS.md#release-close)和[操作清单](./release-checklist.md)优先。N05 已补齐，macOS arm64 本地 DMG 覆盖 28 项安装包测试。Linux x64 已通过 AppImage 解包及剪贴板验收。正式签名、真实模型及原生交互仍须独立取证。下文保留早期候选版的历史结果。
+> **2026-12-30 收尾**　[当前状态](../TASKS.md#release-close)和[操作清单](./release-checklist.md)优先。N05 已补齐，macOS arm64 本地 DMG 覆盖 28 项安装包测试。Linux x64 已通过 AppImage 解包及剪贴板验收。macOS arm64 应用与 DMG 已分别签名、公证和装订票据。全新 Mac 的下载首装、Windows 正式签名、真实模型及原生交互仍须独立取证。下文保留早期候选版的历史结果。
 
 2026-12-28 · 起点 `b08eb1f` · 第三批 R14–R18 · **Windows 安装验收通过，真实 API 待验，未发布完整 P0**
 
@@ -20,12 +20,21 @@
 | 8. 升级保留历史 | v1、原始 v3、v4、WAL、产物、故障回滚、拒绝新库与损坏库，[存储验证](../packages/storage/test/backup.test.ts)和两版 macOS 应用实测 | Windows 升级和卸载后历史保留已通过 |
 | 9. 构建与自动化 | macOS 本机及独立目录冻结安装、构建、检查、测试与评测通过 | [同一提交 CI 矩阵](https://github.com/wilmer-ai/joymind/actions/runs/52320787466)及 [Windows 安装生命周期](https://github.com/wilmer-ai/joymind/actions/runs/52320787452/job/161814755264)已通过 |
 
+## macOS arm64 分发验收 · E05
+
+`Joymind-0.5.0-rc.1-mac-arm64.dmg` 的最终 SHA-256 为 `1d78415d44b970359976772ff84c5b7969d1f1dd08d730634d5f009376dc0a6a`。应用标识为 `dev.joymind.desktop`，版本为 `0.5.0-rc.1`。仅此文件对应以下结论，同名旧镜像及重新构建的文件须重新核对。
+
+- 应用与 DMG 使用同一获授权的 Developer ID Application 签名。应用启用加固运行时，嵌套代码和可信时间戳已校验。
+- 两次 Apple 提交均为 `Accepted`，两份回执均无问题。已逐一比对提交 ID 和上传时 SHA-256，装订并验证两层票据。Gatekeeper 对镜像和复制出的应用均报告 `Notarized Developer ID`，`syspolicy_check distribution` 通过。
+- 本机签名应用和最终镜像安装副本各 28/28 项 E2E 通过。隔离目录中从 0.4.0 升级，旧版及签名版各启动两次，原任务、产物和迁移备份验证通过。[详细结果](../TASKS.md#e05)
+- 对应[复核步骤](./release-checklist.md)。已签名的安装包保留在本地。未上传公有下载渠道，也未向 GitHub 提供签名身份或公证凭据。
+
 ## 平台和模型矩阵
 
 | 目标 | 证据 | 范围限制 |
 | --- | --- | --- |
-| macOS 27.2.1 arm64、Apple M4 | Node 22.24.0、pnpm 11.22.0、Electron 45.2.3。源码、解包应用、只读挂载 DMG 内应用分别通过 12 项 E2E。镜像通过 `hdiutil verify` | 未签名、未公证，未做 Gatekeeper 或全新 Mac 安装签收 |
-| macOS 15 Intel | [GitHub 托管源码验证](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533)，136 项单元及集成测试、13 项 E2E 和 26 项评测通过 | 未在 Intel 上验收 DMG |
+| macOS 27.2.1 arm64、Apple M4 | Node 22.24.0、pnpm 11.22.0、Electron 45.2.3。已通过上方 E05 签名、公证和 Gatekeeper 检查 | 仍需全新 Mac 下载隔离、Finder 首次启动与重启签收 |
+| macOS 15 Intel | [GitHub 托管源码验证](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533)，136 项单元及集成测试、13 项 E2E 和 26 项评测通过 | Intel CI 构建不使用签名凭据，arm64 公证结果不适用于 Intel |
 | Windows x64 | GitHub 托管 Windows Server 2025，用 NSIS 安装并执行 0.4.0 与 0.5.0-rc.1，覆盖实际 CLI、桌面、重启、升级与卸载。见[验收记录](#windows-x64-安装验收) | Authenticode 返回 `NotSigned`。未签名，未验证面向公众分发的信誉或签名 |
 | Linux x64 | [Ubuntu 24.04 实测 28/28](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)，构建、解包并启动 AppImage，核对真实剪贴板 | 未覆盖原生 FUSE、其他发行版与架构 |
 | scripted-default | 12/12，含实际命令、崩溃、参数错误、拒绝和大输出 | 确定性输入 |

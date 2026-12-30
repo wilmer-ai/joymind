@@ -259,18 +259,29 @@ N09 本机项目分析中，单 Agent 与两个子任务均正确引用两个清
 | --- | --- | --- |
 | 已完成 | N05 | [桌面模板](./packages/app/src/Library.tsx)补齐“仓库审查”“资料整理”、成功任务提取、参数与验收说明复用、导入前工具预览及范围收缩。[运行时测试](./packages/runtime/src/library.test.ts)验证隔离、脱敏、越权拒绝，[桌面测试](./packages/e2e/tests/history.spec.ts)验证保存、重载、应用与重新提取 |
 | 已完成 | E01、E04 与本机回归 | 本机 macOS arm64 冻结安装、构建、lint、类型检查、244 项单元及集成测试、28 项源码 E2E 与发布检查通过。p0-v2 26/26，N09 四组对照、P2 十二对和四项故障注入通过。开发机 P95 冷启动 686 ms、即时反馈 19 ms、事件可见 38 ms。托管 Intel 性能独立观察 |
-| 已完成 | E05 本地包、E07 发布预演 | [DMG 验证](./scripts/macos-release.sh)覆盖只读挂载、复制、离线 CLI、28 项安装包 E2E 和 SHA-256。CLI tarball 已做离线 npm dry-run，未公开发布 |
+| 已完成 | E05 macOS arm64 | [签名分发流程](./scripts/macos-release.sh)完成应用和 DMG 两次签名、公证、回执校验、票据装订、Gatekeeper 与升级复测，详见[实测证据](#e05) |
+| 已完成 | E07 发布预演 | CLI tarball 已做离线 npm dry-run，未公开发布 |
 | 已完成 | E06 Linux x64 | [Linux AppImage](./.github/workflows/linux.yml)从镜像解包运行，验证系统剪贴板、最小化和通知点击后恢复。X11 虚拟桌面覆盖安装包路径和离线 CLI，不覆盖原生 FUSE |
 | 待验收 | R14、R18 · JM-M1-002、003、008 和 JM-M2-008 | 兼容端点、Anthropic、DeepSeek 的密钥、模型 ID 及兼容服务地址未配置。三组真实验证各 4/4 后复核 P0 第 2～4 项和其余证据 |
 | 待验收 | JM-M4-008 | 真实模型同题对照、用量与费用依据，另做一次真实写入提案的人工审批和结果复核 |
 | 待验收 | E02、E03 | SSH 推送可自动触发，当前 gh 账号无写权限。须实测手动派发。Windows 正式签名另需证书、密码、预期指纹及签名运行证据 |
-| 待验收 | E05 正式分发 | 钥匙串未找到可用 Developer ID Application 身份。需获授权的团队、签名私钥、公证身份，验证实际签名、公证、票据、Gatekeeper 及全新 Mac 首装重启 |
+| 待验收 | E05 全新 Mac 人工首装 | 由另一台未安装过 Joymind 的 Apple Silicon Mac 下载同一镜像，保留隔离属性，核对摘要、Finder 安装、首次打开提示、重启与历史。无需重签。Intel 版没有正式签名 |
 | 待验收 | N06 与桌面人工核验 | 在已授权的真实桌面检查通知横幅、点击定位、原生确认和目录选择、复制到外部编辑器 |
 | 暂缓 | E07、E08、E09 | 正式版本号、Git 标签和公开上传需发布决策及权限。独立系统级沙箱和厂商账单同步留在候选版范围外，现有进程隔离及费用估算的限制继续保留 |
 
 [Linux 首轮验收](https://github.com/wilmer-ai/joymind/actions/runs/52669268449)从镜像启动并通过系统剪贴板验证，27/28 项通过。Xvfb 环境下等不到窗口最小化。验收环境增加 Openbox 并等待窗口管理器就绪，保留最小化、点击通知和恢复任务原断言。[修复提交 0bb9d66 的复验](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)通过 28/28。校验归档摘要及 26 次实际启动路径，确认窗口和系统剪贴板测试通过。真实通知横幅仍需人工检查。
 
 [Windows 复跑](https://github.com/wilmer-ai/joymind/actions/runs/52669617444)发现计划与模板两个验收字段同时挂载时，模糊标签选择器会匹配两项。测试改为等待模板字段挂载，精确填写计划字段，另验模板内容未被修改。Windows 和 macOS 源码校验分别保留三份离线评测。NSIS 转录须有至少 26 次带 CLI 的候选版启动和新旧版各两次跨重启。最终结果以[同一提交的四条工作流](https://github.com/wilmer-ai/joymind/actions)及归档为准。
+
+<a id="e05"></a>
+
+#### E05 · macOS arm64 签名与 Apple 公证 · 2026-12-30
+
+- **成品**　`Joymind-0.5.0-rc.1-mac-arm64.dmg`，装订后 SHA-256 为 `1d78415d44b970359976772ff84c5b7969d1f1dd08d730634d5f009376dc0a6a`。应用标识 `dev.joymind.desktop`，版本 `0.5.0-rc.1`。成品与 Apple 原始回执仅本地留存，同名旧包不适用此结论。
+- **签名与公证**　获本次授权的 Developer ID Application 身份通过团队、时间戳、加固运行时与深度签名检查。应用 ZIP 和 DMG 两次提交均为 `Accepted`，两份 Apple 日志各 0 个问题。分别比对提交 ID、上传摘要，装订并验证应用和镜像票据。Gatekeeper 均报告 `Notarized Developer ID`，镜像内应用通过 `syspolicy_check distribution`。已移除临时签名身份并恢复原钥匙串搜索列表。
+- **测试与迁移**　macOS arm64 冻结安装、构建、lint、类型检查、250 项单元及集成测试通过，其中 [6 项公证回执测试](./packages/desktop/scripts/verify-notary.test.ts)覆盖状态、提交 ID 及文件摘要。源码、签名应用和最终镜像内安装副本各 28/28，后两轮各有 26 次携带离线 CLI 的实际应用启动。离线 p0-v2、N09、P2 门槛均通过。独立目录中从 `b08eb1f` 的 0.4.0 升级，两版各启动两次，旧任务与受管产物可读，v4 备份只有一份。
+- **人工边界**　旧版首次演练退出时等待系统钥匙串授权。改为在 macOS 测试进程启动之初传入 Playwright 的隔离开关，复测通过。正式应用设置不变。[安装复核脚本](./scripts/verify-macos-install.sh)接受本次签名成品，拒绝错误摘要、未签名镜像和不匹配的旧应用。隔离目录实测不覆盖另一台 Mac 的浏览器下载、系统首次打开对话框与人工确认，参见[操作单](./docs/release-checklist.md)。
+- **远程回归**　macOS CI 在无签名凭据的环境重建本机架构 DMG，验收安装路径、版本、CLI 和桌面流程，归档 `macos-dmg-acceptance` 的测试转录及 SHA-256。该归档与本地签名成品分开记录。
 
 ### 当前实施状态
 
@@ -283,7 +294,7 @@ N09 本机项目分析中，单 Agent 与两个子任务均正确引用两个清
 | JM-M1-010 | done | 版本化 p0-v2 与故障注入及比较门槛通过。真实模型验收另归 JM-M1-002/003/008 |
 | JM-M2-001/002/003/004/006 | done | IPC schema、reducer、桌面 E2E、写前 Diff、历史和控制验证通过 |
 | JM-M2-005 | done | 多 Provider 设置、连接测试、偏好持久化、异步 safeStorage 与 Windows 密钥生命周期 E2E |
-| JM-M2-007 | done | Windows x64 NSIS 安装、重启、升级、卸载及保留历史验证通过。CLI、备份恢复、macOS 解包与 DMG 已验证，候选版未签名 |
+| JM-M2-007 | done | Windows x64 NSIS 安装、重启、升级、卸载及保留历史验证通过。CLI、备份恢复和 macOS arm64 签名 DMG 已验证，Windows 包未签名 |
 | JM-M2-008 | in_progress | Windows 平台签收完成，真实 Provider 与完整 P0 仍待签收 |
 | JM-M2-009/010 | done | Provider 目录与双语资源、设置中心、目录选择、偏好并发和重载 E2E |
 | JM-M2-011 | done | 官方模型调研、当前回退预设、在线列表/分页、Qwen 管理端点、GLM 降级与桌面获取 E2E |

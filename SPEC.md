@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档编号 | JM-SPEC-001 |
 | 文档版本 | 0.5.0-rc.1 |
-| 状态 | 候选版收尾。N05 已补齐，完整 P0、P2 与正式签名分发待验收 |
+| 状态 | 候选版收尾。macOS arm64 已签名及公证，待全新 Mac 首装、Windows 签名及完整 P0、P2 验收 |
 | 产品名称 | Joymind |
 | 技术路线 | TypeScript 全栈、React、Electron、SQLite、MCP |
 | 目标形态 | 本地优先的桌面 Agent 工具，同时提供 CLI |
@@ -15,8 +15,8 @@
 
 ### 候选版收尾边界
 
-- **已完成**　N05 覆盖成功任务提取、内置模板和运行时工具上限。Windows 安装生命周期、本机 macOS DMG 与离线 CLI 已有未签名验收。[Linux x64 AppImage 解包验收](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)通过，详见第 24.2 节。
-- **待验收**　真实 Provider 的 P0 第 2～4 项与 P2 对照及人工合并、Actions 手动派发、Windows 签名、macOS 签名与公证及全新 Mac 安装、系统通知和原生窗口交互。缺少凭据时保留未签收状态。
+- **已完成**　N05 覆盖成功任务提取、内置模板和运行时工具上限。Windows 未签名安装生命周期和离线 CLI 已验收。macOS arm64 应用和 DMG 均已用 Developer ID 签名，通过 Apple 公证、票据装订和 Gatekeeper 评估。[Linux x64 AppImage 解包验收](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)通过，详见第 24.2 节。
+- **待验收**　真实 Provider 的 P0 第 2～4 项与 P2 对照及人工合并、Actions 手动派发、Windows 签名、同一份签名 DMG 在全新 Apple Silicon Mac 上的下载与首次安装、系统通知和原生窗口交互。缺少凭据时保留未签收状态。
 - **暂缓**　正式版号和公开发布、跨平台系统级进程沙箱、厂商账单自动同步。保留现有工具权限、Renderer 隔离及用量和估价边界。
 
 见[当前任务状态](./TASKS.md#release-close)和[逐项操作单](./docs/release-checklist.md)。历史批次仅用于追溯。本次不新增开发批次。
@@ -1228,7 +1228,9 @@ pnpm eval
 - GitHub Actions 在推送和拉取请求时分别启动 Windows 和 macOS 工作流，复用同一验证流程，可单独手动重跑。平台结论分开记录。`pnpm github:check` 比对目标仓库、Git 推送预检和 gh 当前账号的仓库权限，无法据此推定 Actions 写入权限。默认使用 `macos-latest`。遇到 ARM 运行器容量不足时，推送的末次提交可加 `[macos-intel]`，改用 `macos-15-intel` 执行相同测试，单独记录架构。
 - Windows 签名验收仅允许在 `main` 手动指定 `signed=true`，通过 Actions Secrets 提供 `WIN_CSC_LINK` 和 `WIN_CSC_KEY_PASSWORD`，仓库变量 `WIN_SIGNER_THUMBPRINT` 指定预期签名证书指纹。强制签名并检查候选安装器和已安装应用的 Authenticode 状态与身份。缺失、无效或签名主体不符时失败。历史版本只记录签名状态。
 - Windows 安装验收可手动触发，或在推送到 `main` 的最后一条提交消息中加入 `[windows-installer]`。运行器必须是全新环境。验证两个版本安装时的 SHA-256、签名状态、实际启动路径与版本，分别检查安装后 CLI 互读和取消、跨版本重启、历史和受管输出、卸载后用户库保留。安装验收日志必须包含 Playwright 记录，覆盖至少 26 次携带离线 CLI 的候选版启动及新旧版本各两次跨重启验证。未签名候选版不得标为已签名发布。
-- macOS 分发使用[独立脚本](./scripts/macos-release.sh)。`pnpm dist:mac:verify` 只读挂载新 DMG，从镜像复制应用并执行安装包测试。`pnpm dist:mac:check` 预检工具、团队与凭据配置。`pnpm dist:mac:signed` 强制签名，校验 Developer ID、团队、时间戳、Bundle ID、加固运行时和嵌套代码，测试通过后才向 Apple 提交 DMG。须取得 Accepted、装订并验证票据，重新检查镜像与内部应用、Gatekeeper 和最终 SHA-256。正式分发须另有目标架构全新 Mac 首装、重启和历史记录。不得把未签名包当作正式分发包。
+- macOS 分发使用[独立脚本](./scripts/macos-release.sh)。`pnpm dist:mac:check` 预检工具、团队与凭据配置。`pnpm dist:mac:verify` 从本机候选镜像复制应用并执行离线安装测试。GitHub macOS CI 走此路径，归档 `macos-dmg-acceptance` 中的安装转录和摘要，禁止将生产签名材料交给该作业。
+- `pnpm dist:mac:signed` 单独运行。强制校验 Developer ID、团队、时间戳、Bundle ID、加固运行时和嵌套代码。先测签名应用，将应用 ZIP 提交 Apple，验证公证并装订，再用该应用构建、签名和公证 DMG。两次均须保存提交 ID，取得 Accepted，核对 Apple 日志中的任务 ID 与上传字节 SHA-256，验证票据和签名。装订后重新检查镜像与应用、Gatekeeper、安装测试及最终 SHA-256。签名凭据仅用于授权的本次发布。
+- [安装复核](./scripts/verify-macos-install.sh)使用可信渠道记录的最终镜像摘要，比对 DMG 和已安装应用，验证签名及系统策略。自动化使用独立数据库与测试进程专用的 Playwright 钥匙串设置。正式分发须另有目标架构全新 Mac 的下载隔离、Finder 首装、首次启动、重启和历史记录证据。不得以未签名构建或本机临时目录代替这项人工签收。
 - Linux x64 的[独立验收](./.github/workflows/linux.yml)在推送到 main 或手动派发时运行。Ubuntu 24.04 构建 AppImage 并记录 SHA-256，解包后从实际路径启动，使用 Xvfb、Openbox 和临时密钥环，校验资源、离线 CLI、窗口最小化与恢复、桌面流程和 X11 剪贴板。归档 `linux-acceptance`，与原生 FUSE 挂载及其他桌面集成分开记录。
 - 版本化 [AgentDefinition JSON Schema](./schemas/agent-definition.v1alpha1.json) 从核心输入定义生成，随 CLI 与桌面包分发。[Extension Schema](./schemas/extension.v1alpha1.json) 同样经发布检查并随两种发布物分发。
 - Release Notes、迁移说明和第三方许可声明。

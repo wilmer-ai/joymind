@@ -37,3 +37,18 @@ jobs:
             evals/evaluation.json
             evals/readonly.json
             evals/supervisor.json
+      - name: Test the macOS disk image without signing credentials
+        if: runner.os == 'macOS'
+        run: |
+          bash -n scripts/macos-release.sh
+          bash -n scripts/verify-macos-install.sh
+          pnpm dist:mac:verify
+      - name: Archive macOS installation evidence
+        if: runner.os == 'macOS' && always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-dmg-acceptance
+          path: |
+            packages/desktop/release/mac-verify-*/acceptance.log
+            packages/desktop/release/mac-verify-*/SHA256SUMS
+          if-no-files-found: error
