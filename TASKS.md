@@ -260,7 +260,7 @@ N09 本机项目分析中，单 Agent 与两个子任务均正确引用两个清
 | 已完成 | N05 | [桌面模板](./packages/app/src/Library.tsx)补齐“仓库审查”“资料整理”、成功任务提取、参数与验收说明复用、导入前工具预览及范围收缩。[运行时测试](./packages/runtime/src/library.test.ts)验证隔离、脱敏、越权拒绝，[桌面测试](./packages/e2e/tests/history.spec.ts)验证保存、重载、应用与重新提取 |
 | 已完成 | E01、E04 与本机回归 | 本机 macOS arm64 冻结安装、构建、lint、类型检查、244 项单元及集成测试、28 项源码 E2E 与发布检查通过。p0-v2 26/26，N09 四组对照、P2 十二对和四项故障注入通过。开发机 P95 冷启动 686 ms、即时反馈 19 ms、事件可见 38 ms。托管 Intel 性能独立观察 |
 | 已完成 | E05 本地包、E07 发布预演 | [DMG 验证](./scripts/macos-release.sh)覆盖只读挂载、复制、离线 CLI、28 项安装包 E2E 和 SHA-256。CLI tarball 已做离线 npm dry-run，未公开发布 |
-| 自动验收 | E06 与平台回归 | [Linux AppImage](./.github/workflows/linux.yml)从镜像解包运行，另测真实 X11 剪贴板。Windows 和 macOS 保留三份离线评测，NSIS 转录至少 26 次带 CLI 的候选版启动和两版各两次跨重启。以[同一提交的四条工作流](https://github.com/wilmer-ai/joymind/actions)及归档为准 |
+| 已完成 | E06 Linux x64 | [Linux AppImage](./.github/workflows/linux.yml)从镜像解包运行，验证系统剪贴板、最小化和通知点击后恢复。X11 虚拟桌面覆盖安装包路径和离线 CLI，不覆盖原生 FUSE |
 | 待验收 | R14、R18 · JM-M1-002、003、008 和 JM-M2-008 | 兼容端点、Anthropic、DeepSeek 的密钥、模型 ID 及兼容服务地址未配置。三组真实验证各 4/4 后复核 P0 第 2～4 项和其余证据 |
 | 待验收 | JM-M4-008 | 真实模型同题对照、用量与费用依据，另做一次真实写入提案的人工审批和结果复核 |
 | 待验收 | E02、E03 | SSH 推送可自动触发，当前 gh 账号无写权限。须实测手动派发。Windows 正式签名另需证书、密码、预期指纹及签名运行证据 |
@@ -268,7 +268,9 @@ N09 本机项目分析中，单 Agent 与两个子任务均正确引用两个清
 | 待验收 | N06 与桌面人工核验 | 在已授权的真实桌面检查通知横幅、点击定位、原生确认和目录选择、复制到外部编辑器 |
 | 暂缓 | E07、E08、E09 | 正式版本号、Git 标签和公开上传需发布决策及权限。独立系统级沙箱和厂商账单同步留在候选版范围外，现有进程隔离及费用估算的限制继续保留 |
 
-[Linux 首轮验收](https://github.com/wilmer-ai/joymind/actions/runs/52669268449)从镜像启动并通过系统剪贴板验证，27/28 项通过。Xvfb 环境下等不到窗口最小化。验收环境增加 Openbox 并等待窗口管理器就绪，保留最小化、点击通知和恢复任务原断言。复验以修复提交的同名工作流和转录为准。
+[Linux 首轮验收](https://github.com/wilmer-ai/joymind/actions/runs/52669268449)从镜像启动并通过系统剪贴板验证，27/28 项通过。Xvfb 环境下等不到窗口最小化。验收环境增加 Openbox 并等待窗口管理器就绪，保留最小化、点击通知和恢复任务原断言。[修复提交 0bb9d66 的复验](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)通过 28/28。校验归档摘要及 26 次实际启动路径，确认窗口和系统剪贴板测试通过。真实通知横幅仍需人工检查。
+
+[Windows 复跑](https://github.com/wilmer-ai/joymind/actions/runs/52669617444)发现计划与模板两个验收字段同时挂载时，模糊标签选择器会匹配两项。测试改为等待模板字段挂载，精确填写计划字段，另验模板内容未被修改。Windows 和 macOS 源码校验分别保留三份离线评测。NSIS 转录须有至少 26 次带 CLI 的候选版启动和新旧版各两次跨重启。最终结果以[同一提交的四条工作流](https://github.com/wilmer-ai/joymind/actions)及归档为准。
 
 ### 当前实施状态
 

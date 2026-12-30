@@ -65,5 +65,5 @@ pnpm eval:supervisor --live --provider deepseek --out supervisor-deepseek.json
 
 ## 5. 自动验收范围和暂缓事项
 
-- Windows CI、macOS CI 和安装验收以同一提交的工作流与归档为准。Linux x64 在 Ubuntu 24.04 从 AppImage 解包后启动，使用虚拟显示与系统剪贴板，不覆盖各发行版的 FUSE 挂载和桌面集成。需做原生复核时，在目标 Linux 桌面执行 `pnpm dist:installer`，在产物目录执行 `chmod +x ./*.AppImage` 和 `./Joymind-0.5.0-rc.1-linux-x64.AppImage`，选择临时目录走第 2 节，启动时按本机路径设置同样的离线脚本和数据库。
+- Windows CI、macOS CI 和安装验收以同一提交的工作流与归档为准。Linux x64 在 Ubuntu 24.04 从 AppImage 解包后启动，使用虚拟显示与系统剪贴板，不覆盖各发行版的 FUSE 挂载和桌面集成。需做原生复核时，在目标 Linux 桌面执行 `pnpm dist:installer`，按第 2 节创建临时目录并传入同样的环境变量，将启动路径换成 `"$PWD/packages/desktop/release/Joymind-0.5.0-rc.1-linux-x86_64.AppImage"`，需要时先对该文件执行 `chmod +x`。
 - 公开发布、正式版号与标签（E07）、独立的系统级进程沙箱（E08）、自动同步厂商账单（E09）暂缓。当前无需向 npm 或公开下载渠道上传文件。

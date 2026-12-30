@@ -1,6 +1,6 @@
 # Joymind 0.5.0-rc.1 发布说明与验收记录
 
-> **2026-12-30 收尾**　[当前状态](../TASKS.md#release-close)和[操作清单](./release-checklist.md)优先。N05 已补齐，macOS arm64 本地 DMG 覆盖 28 项安装包测试。Linux x64 新增 AppImage 解包及剪贴板验收。正式签名、真实模型及原生交互仍须独立取证。下文保留早期候选版的历史结果。
+> **2026-12-30 收尾**　[当前状态](../TASKS.md#release-close)和[操作清单](./release-checklist.md)优先。N05 已补齐，macOS arm64 本地 DMG 覆盖 28 项安装包测试。Linux x64 已通过 AppImage 解包及剪贴板验收。正式签名、真实模型及原生交互仍须独立取证。下文保留早期候选版的历史结果。
 
 2026-12-28 · 起点 `b08eb1f` · 第三批 R14–R18 · **Windows 安装验收通过，真实 API 待验，未发布完整 P0**
 
@@ -27,7 +27,7 @@
 | macOS 27.2.1 arm64、Apple M4 | Node 22.24.0、pnpm 11.22.0、Electron 45.2.3。源码、解包应用、只读挂载 DMG 内应用分别通过 12 项 E2E。镜像通过 `hdiutil verify` | 未签名、未公证，未做 Gatekeeper 或全新 Mac 安装签收 |
 | macOS 15 Intel | [GitHub 托管源码验证](https://github.com/wilmer-ai/joymind/actions/runs/52320787466/job/161814755533)，136 项单元及集成测试、13 项 E2E 和 26 项评测通过 | 未在 Intel 上验收 DMG |
 | Windows x64 | GitHub 托管 Windows Server 2025，用 NSIS 安装并执行 0.4.0 与 0.5.0-rc.1，覆盖实际 CLI、桌面、重启、升级与卸载。见[验收记录](#windows-x64-安装验收) | Authenticode 返回 `NotSigned`。未签名，未验证面向公众分发的信誉或签名 |
-| Linux x64 | [收尾验收工作流](../.github/workflows/linux.yml)构建、解包并启动 AppImage | 未覆盖原生 FUSE、其他发行版与架构 |
+| Linux x64 | [Ubuntu 24.04 实测 28/28](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)，构建、解包并启动 AppImage，核对真实剪贴板 | 未覆盖原生 FUSE、其他发行版与架构 |
 | scripted-default | 12/12，含实际命令、崩溃、参数错误、拒绝和大输出 | 确定性输入 |
 | fixture-v1 | 兼容端点 6/6、Anthropic 4/4、DeepSeek 4/4 | 本机回环服务，无外部模型质量结论 |
 | 真实 OpenAI 兼容、Anthropic、DeepSeek | [验收入口](../evals/README.md) | 无验收凭据，模型 ID、Token 和账单待填 |

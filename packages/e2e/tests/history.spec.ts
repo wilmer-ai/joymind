@@ -254,7 +254,11 @@ test('preview trusted references, clarify a plan, execute with approval and rest
     await expect(steps).toHaveValue('Update doc.txt using the chosen heading');
     await steps.fill('Replace only the heading');
     await win.getByLabel('Scope', { exact: true }).fill('doc.txt');
-    await win.getByLabel('Acceptance criteria').fill('Contains New heading');
+    // Let the asynchronous template editor load before selecting the plan field.
+    const templateCriteria = win.getByLabel('Template acceptance criteria', { exact: true });
+    await expect(templateCriteria).toBeAttached();
+    await win.getByLabel('Acceptance criteria', { exact: true }).fill('Contains New heading');
+    await expect(templateCriteria).toHaveValue('');
     await button('Confirm plan and execute').click();
     const approve = win.getByRole('button', { name: 'Approve this action' });
     await expect(approve).toBeVisible();
@@ -761,7 +765,7 @@ test('turn a successful task into a bounded template, reload, preview presets an
     const text = win.getByLabel('Template goal', { exact: true });
     await expect(text).toHaveValue('Read sample.txt');
     await text.fill('Read {{file}}');
-    await win.getByLabel('Template acceptance criteria').fill('Report on {{file}}');
+    await win.getByLabel('Template acceptance criteria', { exact: true }).fill('Report on {{file}}');
     for (const box of await win.locator('.template-tools label').all())
       if ((await box.innerText()).trim() !== 'fs.read') await box.locator('input').uncheck();
     await win.getByLabel('Template name', { exact: true }).fill('Reader');
@@ -779,7 +783,7 @@ test('turn a successful task into a bounded template, reload, preview presets an
     await win.locator('.workspace-library summary').click();
     await win.getByRole('button', { name: 'From completed task' }).click();
     await expect(text).toHaveValue('Read {{file}}');
-    await expect(win.getByLabel('Template acceptance criteria')).toHaveValue('Report on {{file}}');
+    await expect(win.getByLabel('Template acceptance criteria', { exact: true })).toHaveValue('Report on {{file}}');
     await expect(win.locator('.template-tools input')).toHaveCount(1);
     const ctx = await createJoymindRuntime({ dbPath: join(dir, 'db') });
     try {

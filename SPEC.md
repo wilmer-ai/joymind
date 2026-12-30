@@ -15,7 +15,7 @@
 
 ### 候选版收尾边界
 
-- **已完成**　N05 覆盖成功任务提取、内置模板和运行时工具上限。Windows 安装生命周期、本机 macOS DMG 与离线 CLI 已有未签名验收。Linux x64 按第 24.2 节的 AppImage 工作流独立取证。
+- **已完成**　N05 覆盖成功任务提取、内置模板和运行时工具上限。Windows 安装生命周期、本机 macOS DMG 与离线 CLI 已有未签名验收。[Linux x64 AppImage 解包验收](https://github.com/wilmer-ai/joymind/actions/runs/52669617416)通过，详见第 24.2 节。
 - **待验收**　真实 Provider 的 P0 第 2～4 项与 P2 对照及人工合并、Actions 手动派发、Windows 签名、macOS 签名与公证及全新 Mac 安装、系统通知和原生窗口交互。缺少凭据时保留未签收状态。
 - **暂缓**　正式版号和公开发布、跨平台系统级进程沙箱、厂商账单自动同步。保留现有工具权限、Renderer 隔离及用量和估价边界。
 
