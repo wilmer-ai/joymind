@@ -23,6 +23,7 @@ export interface ToolView {
 }
 
 export interface ApprovalView {
+  merge?: { rootId: string; rootGoal: string; taskId: string; resource: string };
   details?: string;
   id: string;
   toolCallId: string;
@@ -124,6 +125,7 @@ export function deriveRunView(events: RunEvent[]): {
           cwd?: string;
         };
         approvals.set(id, {
+          ...(payload.merge ? { merge: payload.merge as NonNullable<ApprovalView['merge']> } : {}),
           details: [
             payload.source,
             payload.toolVersion,

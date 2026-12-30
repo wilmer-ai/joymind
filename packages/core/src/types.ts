@@ -1,4 +1,4 @@
-import type { GraphState, SuperviseRequest } from './graph.js';
+import type { GraphState, MergeView, SuperviseRequest } from './graph.js';
 import { z } from 'zod';
 
 export const runStatuses = [
@@ -173,7 +173,7 @@ export interface StartRunRequest {
 
 export interface AgentRuntime {
   supervise(request: SuperviseRequest): Promise<RunSnapshot>;
-  graph(id: string): Promise<GraphState & { root: RunSnapshot; runs: RunSnapshot[] }>;
+  graph(id: string): Promise<GraphState & { root: RunSnapshot; runs: RunSnapshot[]; merges: MergeView[] }>;
   start(request: StartRunRequest): Promise<RunSnapshot>;
   command(runId: string, command: RunCommand): Promise<RunSnapshot>;
   get(runId: string): Promise<RunSnapshot>;
@@ -234,13 +234,27 @@ export interface ToolCallRequest {
   arguments: unknown;
 }
 export interface FileCheckpoint {
+  temporary?: string;
   path: string;
   before: string | null;
   after: string | null;
   afterMode: number | null;
   mode: number;
 }
+export type WriteLock = <T>(root: string, signal: AbortSignal, operation: () => Promise<T>) => Promise<T>;
+export interface WorkspaceDraft {
+  path: string;
+  stage(input: unknown, preview: unknown): void;
+  consume(input: unknown): unknown;
+}
+export interface WorkspaceWrites {
+  lock: WriteLock;
+  capture(root: string, path: string, runId: string): Promise<WorkspaceDraft>;
+  discard(runId: string): void;
+  reconcile(root: string, checkpoint: FileCheckpoint): Promise<'applied' | 'unchanged' | 'conflict'>;
+}
 export interface ToolContext {
+  draft?: WorkspaceDraft;
   checkpoint?: (metadata: FileCheckpoint, original: string) => Promise<void>;
   workspacePath: string;
   signal: AbortSignal;

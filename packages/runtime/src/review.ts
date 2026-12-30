@@ -50,7 +50,8 @@ async function origin(root: string, file: Point, original: string): Promise<'pri
 async function collect(ctx: JoymindRuntimeContext, id: string) {
   const { store } = ctx;
   const run = await store.getRun(id);
-  if (!isTerminal(run.status)) throw new Error('Wait for the run to finish');
+  if (!isTerminal(run.status) && !(run.status === 'interrupted' && run.mode === 'subagent' && run.agentDefinitionId === 'implementer'))
+    throw new Error('Wait for the run to finish');
   const root = (await store.getWorkspace(run.workspaceId)).rootPath;
   const chains = new Map<string, Chain>();
   const restored = new Set<string>();
@@ -65,7 +66,12 @@ async function collect(ctx: JoymindRuntimeContext, id: string) {
       if (event.type === 'workspace.restored' && p.artifactId) restored.add(p.artifactId);
       if (event.type === 'tool.started' && p.toolCallId) pending.add(p.toolCallId);
       if (event.type === 'approval.rejected') review.outstanding.push('Approval rejected');
-      if (!p.toolCallId || !['tool.completed', 'tool.failed'].includes(event.type)) continue;
+      if (event.type === 'merge.recovered') {
+        const outcome = (event.payload as { outcome: string }).outcome;
+        review.outstanding.push('Interrupted merge · ' + outcome);
+        if (outcome !== 'applied') continue;
+      }
+      if (!p.toolCallId || !['tool.completed', 'tool.failed', 'merge.recovered'].includes(event.type)) continue;
       pending.delete(p.toolCallId);
       const args = (await store.getToolCall(p.toolCallId)).arguments as { path?: string; command?: string };
       if (p.name === 'shell.exec') {
@@ -156,6 +162,8 @@ export async function reviewRun(ctx: JoymindRuntimeContext, id: string): Promise
 
 export async function undoFile(ctx: JoymindRuntimeContext, id: string, artifactId: string) {
   const { run, root, chains, restored } = await collect(ctx, id);
+  if (run.mode === 'subagent' && !isTerminal((await ctx.runtime.get(run.rootRunId)).status))
+    throw Error('Finish or cancel the supervisor before undoing a merge');
   const chain = [...chains.values()].find((c) => c.last.artifactId === artifactId);
   if (!chain || chain.interrupted || restored.has(artifactId) || chain.first.before === chain.last.after)
     throw new Error('Stale or unavailable checkpoint');

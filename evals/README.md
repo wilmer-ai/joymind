@@ -56,3 +56,19 @@ pnpm eval:live --provider deepseek --model "$DEEPSEEK_MODEL" --out evaluation-de
 [试验](./src/readonly.ts)把 core 与 tools 的 package.json 复制到临时目录。单 Agent 和两个只读子任务分别报告包名、版本及文件来源。另对 1、2、4 个文件提取编号。两条路径均使用实际 fs.read，离线模型只能从收到的工具输出提取答案。多 Agent 另计一次规划。每组核对答案、读取来源、工作区未变、并发峰值、根账与子产物校验和。失败会返回非零退出码。取消与中断由[运行时测试](../packages/runtime/src/supervisor.test.ts)和[独立 CLI 进程测试](../packages/e2e/tests/cli.spec.ts)覆盖。
 
 Token 来自本地估算，输入和输出每百万分别假定 1、2 美元，模拟每次响应等待 8 ms。耗时包括启动 Run 至读完终态事件。试验衡量编排开销，不据此推断模型能力、真实账单或线上加速。
+
+## P2 任务图对照
+
+构建后执行 `pnpm eval:supervisor --out supervisor.json`。输出位于 `evals/`，同名文件不会被覆盖。CI 在 Windows 和 macOS 分别归档 `evaluation.json`、`readonly.json` 与 `supervisor.json`。三项独立判定，原 `p0-v2` 基线和 N09 的单次规划场景保持不变。
+
+`p2-v1` 使用同一目标、文件、模型和根预算。手动给定任务图，避免把规划成本混入并行对照。短任务读一个文件，独立任务各追踪三层 NEXT，DAG 再要求独立分支的产物交给汇总任务。每组交替顺序运行三对，模拟模型每轮等待 30 ms，从工具结果或产物中提取标签。另用三个本地 HTTP 回环服务，分别验证 OpenAI 兼容、Anthropic 和 DeepSeek 的写入、审批和回读，每个协议一对。仅回环服务可在空临时目录自动批准预定的 `result.txt`。协议样本用量来自固定响应。
+
+`gate` 要求每次都成功，答案、实际工具调用、磁盘内容、产物来源、校验和、用量汇总及并发符合预期。另注入外部改写、等待审批时取消、厂商回报超支和重复规划无进展。失败返回非零退出码。报告保留每一轮及其检查结果，汇总使用成功比例、时延中位数和其余指标均值。离线每百万输入、输出 Token 按 1、2 美元示例估价。仅当全部通过、至少三次、Token 与估算费用均不超过单 Agent 的 125%，且时延或 Token 至少降低 15%，才列为可考虑的场景。价格未知、收益不足或样本太少均保留单 Agent。时延波动不决定 CI 成败。
+
+**真实模型另验**。按上文配置对应的 API 密钥和模型，OpenAI 兼容服务还需 HTTPS 基址。只使用下列显式命令访问真实服务，每次运行三组只读任务各一对，最多六个根任务，每个根预算 120000 Token，可能计费。请使用有限额的测试账户。可同时提供 `--inputUsd` 和 `--outputUsd` 指定每百万 Token 的美元单价，缺省费用记为未知。单次样本只用于验证通路。真实模型的写入审批需在独立临时目录按[用户指南](../docs/super-agent.md)人工核对，并保留对应的 P0 真实 API 报告。
+
+```bash
+pnpm eval:supervisor --live --provider openai-compatible --out supervisor-compatible.json
+pnpm eval:supervisor --live --provider anthropic --out supervisor-anthropic.json
+pnpm eval:supervisor --live --provider deepseek --out supervisor-deepseek.json
+```

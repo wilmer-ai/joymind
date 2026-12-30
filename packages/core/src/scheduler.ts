@@ -87,6 +87,7 @@ async function inputs(host: Host, root: RunSnapshot, g: GraphState, task: Task) 
 
 // Check only observable properties, never a model-supplied "success" field.
 async function inspect(host: Host, t: Task, run: RunSnapshot, groupText?: string) {
+  const writes = new Set<string>();
   const reads = new Set<string>(),
     evidence: string[] = [];
   let text = groupText ?? '';
@@ -98,6 +99,10 @@ async function inspect(host: Host, t: Task, run: RunSnapshot, groupText?: string
       const p = e.payload as { name: string; toolCallId: string; result: ToolResult };
       const call = await host.store.getToolCall(p.toolCallId);
       if (call.status !== 'success' || call.runId !== run.id) continue;
+      if (p.name === 'fs.write') {
+        writes.add((call.arguments as { path: string }).path);
+        continue;
+      }
       if (p.name === 'fs.read') reads.add((call.arguments as { path: string }).path);
       for (const part of p.result.content) {
         let data: string;
@@ -120,9 +125,11 @@ async function inspect(host: Host, t: Task, run: RunSnapshot, groupText?: string
   if (Buffer.byteLength(text) > 1048576) throw Error('Result exceeds artifact limit');
   const checks = t.spec.acceptanceCriteria.map((criterion) => {
     const value = criterion.slice(criterion.indexOf(':') + 1);
-    const passed = criterion.startsWith('read:')
-      ? reads.has(value)
-      : text.includes(value) && (!criterion.startsWith('evidence:') || evidence.some((item) => item.includes(value)));
+    const passed = criterion.startsWith('write:')
+      ? writes.has(value)
+      : criterion.startsWith('read:')
+        ? reads.has(value)
+        : text.includes(value) && (!criterion.startsWith('evidence:') || evidence.some((item) => item.includes(value)));
     return { criterion, passed };
   });
   const source = 'supervisor/' + t.spec.id;
@@ -159,7 +166,7 @@ export async function schedule(host: Host, root: RunSnapshot, g: GraphState) {
     };
     const summary = groupText !== undefined;
     try {
-      if (!summary && r.status !== 'completed') throw Error(r.error?.code ?? r.status);
+      if (!summary && r.status !== 'completed') throw Error(r.status === 'interrupted' ? r.status : (r.error?.code ?? r.status));
       Object.assign(result, await inspect(host, task, r, groupText));
       if (summary && children(task).some((c) => c.status !== 'succeeded')) throw Error('Child failed');
       if (!result.checks.every((c) => c.passed)) throw Error('Acceptance failed');
@@ -306,6 +313,7 @@ export async function schedule(host: Host, root: RunSnapshot, g: GraphState) {
       for (const task of g.tasks.filter((t) => t.status === 'ready')) {
         if (host.signal.aborted) break;
         if (!task.group && active.size >= g.control.limits.maxParallelRuns) continue;
+        if (task.spec.writePath && g.tasks.some((t) => t.status === 'running' && t.spec.writePath)) continue;
         const parent = task.spec.parentId ? runs.find((r) => r.id === taskBy(g, task.spec.parentId!).runId) : root;
         if (!parent || parent.status !== 'running') continue;
         if (

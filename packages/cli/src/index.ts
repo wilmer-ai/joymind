@@ -227,6 +227,12 @@ async function watchGraph(runtime: Awaited<ReturnType<typeof createJoymindRuntim
   try {
     if (!program.opts<GlobalOptions>().json) stderr.write('Supervisor ' + id + '\n');
     for await (const event of runtime.events(id)) {
+      if (event.type === 'supervisor.merge_requested') {
+        const graph = await runtime.graph(id);
+        const merge = graph.merges.find((m) => m.approvalId === (event.payload as { approvalId: string }).approvalId);
+        if (merge?.state === 'pending')
+          stderr.write(JSON.stringify({ type: 'merge.pending', rootId: id, rootGoal: graph.root.goal, ...merge }) + '\n');
+      }
       if (event.type.startsWith('task.') && !program.opts<GlobalOptions>().json)
         stderr.write((event.payload as { task: { spec: { id: string } } }).task.spec.id + ' ' + event.type + '\n');
     }
@@ -240,11 +246,11 @@ async function watchGraph(runtime: Awaited<ReturnType<typeof createJoymindRuntim
 
 program
   .command('supervise')
-  .description('Run a supervised read-only task graph')
+  .description('Run a task graph with read-only defaults and individually approved merges')
   .argument('<goal>')
   .option('--plan <file>', 'Task plan JSON')
   .option('--generate', 'Ask the selected model to plan once')
-  .option('--config <file>', 'Host limits, budget, read tools, artifact grants and pricing JSON')
+  .option('--config <file>', 'Host limits, budget, tools, writePaths, artifact grants and pricing JSON')
   .option('--workspace <path>', 'Workspace', '.')
   .option('--provider <id>', messages.providerOption, 'scripted')
   .option('--model <name>', 'Provider model')
@@ -280,6 +286,25 @@ runs
   .action(async (id: string) =>
     withRuntime(async ({ runtime }) => print(await runtime.graph(id), program.opts<GlobalOptions>().json)),
   );
+runs
+  .command('merge')
+  .description('Decide one pending merge shown by runs graph')
+  .argument('<childId>')
+  .argument('<approvalId>')
+  .option('--approve')
+  .option('--reject')
+  .action(async (childId: string, approvalId: string, options: { approve?: boolean; reject?: boolean }) => {
+    if (Boolean(options.approve) === Boolean(options.reject)) throw Error('Choose --approve or --reject');
+    await withRuntime(async ({ runtime }) => {
+      const graph = await runtime.graph(childId);
+      const offer = graph.merges.find((m) => m.runId === childId && m.approvalId === approvalId && m.state === 'pending');
+      if (!offer) throw Error('Merge is not pending for this child');
+      const command: RunCommand = options.approve
+        ? { type: 'approve', approvalId, commandId: randomUUID() }
+        : { type: 'reject', approvalId, commandId: randomUUID() };
+      print(await runtime.command(childId, command), program.opts<GlobalOptions>().json);
+    });
+  });
 runs
   .command('resume-graph')
   .argument('<rootId>')

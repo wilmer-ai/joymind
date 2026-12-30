@@ -1,4 +1,5 @@
 import type {
+  AgentRuntime,
   Artifact,
   RunReview,
   ProjectPreview,
@@ -128,9 +129,13 @@ export interface BackgroundState {
   supported: boolean;
 }
 export interface JoymindBridge {
- library(input:LibraryRequest):Promise<Library>;
- data(input:{action:'backup'|'restore'}|{action:'outputs';id:string}|{action:'export';request:DiagnosticInput}):Promise<{path?:string;outputs?:{id:string;size:number}[]}>;
- inspect(input:PageInput&{root:string}):Promise<(PagePreview&{id:string})|null>;
+  supervise: AgentRuntime['supervise'];
+  graph: AgentRuntime['graph'];
+  library(input: LibraryRequest): Promise<Library>;
+  data(
+    input: { action: 'backup' | 'restore' } | { action: 'outputs'; id: string } | { action: 'export'; request: DiagnosticInput },
+  ): Promise<{ path?: string; outputs?: { id: string; size: number }[] }>;
+  inspect(input: PageInput & { root: string }): Promise<(PagePreview & { id: string }) | null>;
   mcp(
     input:
       | { action: 'status' }

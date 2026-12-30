@@ -1,10 +1,15 @@
-import { selectionSchema,budgetSchema, permissionModeSchema } from '@joymind/core';
+import { supervisorSchema, selectionSchema, budgetSchema, permissionModeSchema } from '@joymind/core';
 import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
 import { serverSchema } from '@joymind/runtime';
 
 export const channels = {
-  library:'joymind:library', data:'joymind:data', inspect:'joymind:inspect', mcp: 'joymind:mcp',
+  supervise: 'joymind:graph:start',
+  graph: 'joymind:graph:get',
+  library: 'joymind:library',
+  data: 'joymind:data',
+  inspect: 'joymind:inspect',
+  mcp: 'joymind:mcp',
   localModels: 'joymind:local-models',
   background: 'joymind:background',
   taskNotice: 'joymind:notice',
@@ -51,6 +56,11 @@ export const mcpSchema = z.discriminatedUnion('action', [
   z.object({ action: z.literal('stop'), version: z.string().uuid() }).strict(),
   z.object({ action: z.literal('permit'), version: z.string().uuid(), name: z.string().max(128), allow: z.boolean() }).strict(),
 ]);
+// Desktop plans never supply their own artifact grants or provider overrides.
+export const desktopGraphSchema = supervisorSchema
+  .pick({ workspacePath: true, goal: true, plan: true, budget: true, writePaths: true, limits: true })
+  .extend({ model: z.strictObject({ provider: providerIdSchema, model: z.string().trim().min(1).max(200) }) })
+  .refine((input) => !input.writePaths?.length || !!input.plan, { message: 'Generated desktop plans are read-only' });
 export const secretProviderSchema = providerIdSchema.exclude(['scripted']);
 export const localeSchema = z.enum(['zh-CN', 'en-US']);
 

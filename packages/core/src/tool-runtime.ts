@@ -1,8 +1,11 @@
 import { JoymindError, normalizeError } from './errors.js';
-import type { ToolCallRequest, ToolContext, ToolDefinition, ToolResult } from './types.js';
+import type { ToolCallRequest, ToolContext, ToolDefinition, ToolResult, WriteLock } from './types.js';
 
 export class ToolRuntime {
-  constructor(private readonly definitions: ToolDefinition[]) {}
+  constructor(
+    private readonly definitions: ToolDefinition[],
+    private readonly writeLock?: WriteLock,
+  ) {}
 
   list(allowed?: string[]): ToolDefinition[] {
     return allowed ? this.definitions.filter((tool) => allowed.includes(tool.name)) : [...this.definitions];
@@ -35,7 +38,11 @@ export class ToolRuntime {
       if (!parsed.success)
         throw new JoymindError({ code: 'invalid_input', message: 'Invalid input for ' + request.name, retryable: false });
       const input = parsed.data;
-      const output = await tool.execute(input, context);
+      const execute = () => tool.execute(context.draft && tool.name === 'fs.write' ? context.draft.consume(input) : input, context);
+      const output =
+        this.writeLock && (tool.risk === 'write' || tool.risk === 'execute')
+          ? await this.writeLock(context.workspacePath, context.signal, execute)
+          : await execute();
       if (tool.outputSchema) tool.outputSchema.parse(output);
       const data = output && typeof output === 'object' ? (output as Record<string, unknown>) : {};
       return {

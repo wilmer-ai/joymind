@@ -19,3 +19,4 @@ release/
 
 evals/evaluation*.json
 evals/readonly.json
+evals/supervisor*.json

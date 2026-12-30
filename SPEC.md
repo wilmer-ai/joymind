@@ -4,7 +4,7 @@
 | --- | --- |
 | 文档编号 | JM-SPEC-001 |
 | 文档版本 | 0.5.0-rc.1 |
-| 状态 | M4 只读任务图与离线对照已实现，完整 P0 仍需真实模型证据 |
+| 状态 | M4 任务图、受控合并与离线对照已实现，完整 P0 和 P2 仍需真实模型证据 |
 | 产品名称 | Joymind |
 | 技术路线 | TypeScript 全栈、React、Electron、SQLite、MCP |
 | 目标形态 | 本地优先的桌面 Agent 工具，同时提供 CLI |
@@ -797,7 +797,7 @@ P0 不需要实现 TaskGraph UI、动态 Agent 市场或分布式调度。
 
 ### 16.4 TaskGraph
 
-第八批提供只读 Core 和 CLI 入口，默认仍运行单 Agent。通过 `supervise <goal> --plan <file>` 指定[计划](./examples/supervisor/plan.json)，或用 `--generate` 让选定模型无工具规划一次。两种输入均须符合[严格协议](./packages/core/src/graph.ts) `{version: 1, tasks: TaskSpec[]}`。单独的 `--config` 由调用方提供预算、限制、只读工具、产物授权与定价，计划无权改写。
+Core、CLI 和桌面端提供可选的 Super Agent 入口，默认运行单 Agent。桌面端支持手动配置任务、声明依赖或由模型生成只读计划，按根任务和子任务查看并发、预算、产物、审批与恢复状态。详见[用户指南](./docs/super-agent.md)。通过 `supervise <goal> --plan <file>` 指定[计划](./examples/supervisor/plan.json)，或用 `--generate` 让选定模型无工具规划一次。两种输入均须符合[严格协议](./packages/core/src/graph.ts) `{version: 1, tasks: TaskSpec[]}`。单独的 `--config` 由调用方提供预算、限制、只读工具、允许写入的相对路径 `writePaths`、产物授权与定价，计划无权改写。
 
 Task 至少包括：
 
@@ -808,7 +808,8 @@ export interface TaskSpec {
   objective: string;
   parentId?: string;
   dependsOn: string[];
-  agentDefinitionId: 'reviewer' | 'researcher' | 'verifier';
+  agentDefinitionId: 'reviewer' | 'researcher' | 'verifier' | 'implementer';
+  writePath?: string;
   tools?: ('fs.read' | 'fs.search' | 'fs.list')[];
   inputArtifactIds: string[];
   inputsFrom: string[];
@@ -836,11 +837,11 @@ export interface TaskSpec {
 - 根 Run 达到预算上限时，必须停止创建新子 Run，并按策略取消或收尾现有子 Run。
 - 必须设置 `maxDepth`、`maxChildren`、`maxParallelRuns` 和 `maxTotalRuns`，防止递归膨胀。
 
-只读试验默认深度 2、每父 8 个直接子 Run、整树 17 个 Run（含根和备选尝试）、每图最多 3 个并行叶任务。同一运行时中使用同一 Provider 的监督任务默认共享 2 个并发名额，受活动任务中较低上限约束。独立进程之间不共享厂商配额。
+任务图默认深度 2、每父 8 个直接子 Run、整树 17 个 Run（含根和备选尝试）、每图最多 3 个并行叶任务。同一运行时中使用同一 Provider 的监督任务默认共享 2 个并发名额，受活动任务中较低上限约束。独立进程之间不共享厂商配额。
 
 按层预留每次尝试的步数、工具次数与 Token 上限，根另计规划调用。每个任务显式声明这三项和墙钟秒数，墙钟受所有祖先截止时间约束。分组汇总不会重复计入总账。可选 `pricing` 使用每百万输入和输出 Token 的美元单价，按较高单价预留，按输入与输出分别估算实际用量。发请求前估算上下文并收窄输出上限。缺失用量时标记 `usageUnknown`，厂商回报超支时保留已发生的消耗并停止后续调度。该估算不能替代厂商账单或账户限额。
 
-工具仅取父权限与任务请求的交集，空交集拒绝。继承工作区和模型，使用 Ask，限 `fs.read`、`fs.list`、`fs.search`。子任务不能申请写入、执行命令、调用扩展或继续委派。
+工具仅取父权限与任务请求的交集，空交集拒绝。继承工作区和模型，使用 Ask，默认限 `fs.read`、`fs.list`、`fs.search`。所有子任务均禁止执行命令、删除文件、调用扩展或继续委派。唯一写入入口是主机单独授予的 `implementer` 叶任务。只读分组不可转授写入权限。桌面 IPC 使用严格字段校验，拒绝自带产物授权或自动规划时指定写入。
 
 ### 16.6 上下文隔离
 
@@ -860,6 +861,14 @@ export interface TaskSpec {
 - 合并必须由显式步骤完成，并展示 Diff 和冲突。
 - ToolRuntime 需要资源锁声明，例如 `workspace:<id>:write`。
 - 调度器不能把“模型决定并行”视为安全性证明。
+
+[合并协议](./packages/core/src/graph.ts)只接受最多 8 个由主机明确授权的相对路径。每个写任务指定一个 `writePath` 和对应的 `write:路径` 核验，禁止重复目标、写任务备选方案和通配授权。目标必须是工作区内已有目录中的普通 UTF-8 文本文件或新文件，上限 1 MiB。模型只可请求一次该路径的 `fs.write`。同图同一时刻只运行一个写任务。只读任务可并发，依赖写入结果时须通过 DAG 声明顺序。
+
+派发时记录目标基线，提案写入私有临时目录。待审批事件含根目标、来源 Agent、任务 ID、资源、差异与截止时间。桌面端在子任务中审批。CLI 通过 `runs graph <任一 Run ID>` 查询，在另一个进程执行 `runs merge <子 Run ID> <审批 ID> --approve` 或 `--reject`。批准只对本次提案有效，最长 5 分钟，不能续用同文件授权。等待审批期间不持有写锁。
+
+[工作区写锁](./packages/tools/src/locks.ts)按本机同一用户的规范化根目录协调普通写入、执行、合并和撤销，文件变更另锁定目标。使用 SQLite 保留锁，超时 5 秒，取消或进程退出可释放。锁文件不存用户内容。合并时比对基线、草稿、差异与权限，先持久化 `merge.prepared` 及检查点，再复核并原子替换或独占创建。变化或过期时停止，用户需重新核查。外部进程不受协作锁约束，最终检查和系统调用间仍存在竞争窗口，不提供多文件事务或文件系统快照。
+
+取消根任务同时通知正在等待锁或准备写入的子任务。已完成的写入保留审计与撤销入口。崩溃后对照检查点和文件内容，记录已写入、未改变、冲突或未知，禁止盲目重放。仅清理可确认归属的草稿与临时文件。撤销要求根任务结束，且文件仍与检查点匹配。
 
 ### 16.8 监督、终止与反死循环
 
@@ -883,9 +892,9 @@ Supervisor 只能在以下情况继续分解：
 - Supervisor 汇总不得把子 Agent 的声明当作已验证事实。
 - 最终结果必须链接关键 Artifact 和子 Run。
 
-每个任务须有 1～8 项验收条件。`read:相对路径` 校验本次成功读取记录，`evidence:文本` 要求回答与成功工具输出同时包含文本（读取文件时只检查文件内容），`contains:文本` 只核对回答中的字面值，组仅支持后者。字面匹配不证明结论正确。根结果明确区分任务验收与模型 Run 正常结束，提供子 Run 和产物 ID。
+每个任务须有 1～8 项验收条件。`read:相对路径` 校验本次成功读取记录，`evidence:文本` 要求回答与成功工具输出同时包含文本（读取文件时只检查文件内容），`write:相对路径` 核对对应的写入成功事件，`contains:文本` 只核对回答中的字面值，组仅支持后者。字面匹配不证明结论正确。根结果明确区分任务验收与模型 Run 正常结束，提供子 Run 和产物 ID。
 
-N09 用 `pnpm eval:readonly` 对照单 Agent 与受监督只读任务，检查同一项目清单分析与 1、2、4 文件任务。离线结果需全部通过引用、内容、并发、预算和工作区完整性检查。并行写隔离、桌面任务树、真实模型收益评测与 P2 签收保留在 JM-M4-005～008。
+N09 用 `pnpm eval:readonly` 对照单 Agent 与受监督只读任务，检查同一项目清单分析与 1、2、4 文件任务。离线结果需全部通过引用、内容、并发、预算和工作区完整性检查。P2 另以 `pnpm eval:supervisor` 比较固定任务图和单 Agent。逐场景报告成功率、Token、费用、时延、子任务数和冲突，按[评测规则](./evals/README.md#p2-任务图对照)给出建议。没有可重复收益或成本失控时维持单 Agent。
 
 ### 16.10 暂不采用的能力
 
@@ -1176,6 +1185,8 @@ P2 增加：
 - 任一子 Agent 失败不会丢失其他 Task 的审计记录。
 - 可取消整个 Root Run，并正确处理正在执行的副作用。
 - Super Agent 相对单 Agent 的增益通过同一评测集量化。
+
+[第九批验收记录](./TASKS.md#batch9)按以上七项列出证据。安装包必须覆盖树内下钻、分支失败、合并审批与冲突、取消和重启。离线脚本与协议回环通过只证明所覆盖的行为。完整 P2 签收还需真实 Provider 在同一批只读任务上的用量与结果，以及真实写入提案的人工审批记录。
 
 ## 24. 构建、发布与依赖治理
 

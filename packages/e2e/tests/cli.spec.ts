@@ -224,3 +224,68 @@ test('CLI resumes a crashed executor without replaying an uncertain request', as
   expect(view.root.status).toBe('failed');
   expect(view.tasks[1]?.reason).toBe('interrupted');
 });
+
+test('Super Agent CLI binds a merge to a single child and approval across processes', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'joymind-cli-merge-'));
+  const db = join(dir, 'runs.db'),
+    script = join(dir, 'provider.json'),
+    plan = join(dir, 'plan.json'),
+    config = join(dir, 'config.json');
+  const budget = { maxSteps: 3, maxToolCalls: 1, maxTokens: 8000, maxWallTimeSeconds: 60 };
+  await writeFile(config, JSON.stringify({ writePaths: ['edit.txt'] }));
+  await writeFile(
+    plan,
+    JSON.stringify({
+      version: 1,
+      tasks: [
+        {
+          id: 'update',
+          title: 'update',
+          objective: 'Update edit.txt',
+          budget,
+          agentDefinitionId: 'implementer',
+          writePath: 'edit.txt',
+          acceptanceCriteria: ['write:edit.txt'],
+        },
+      ],
+    }),
+  );
+  await writeFile(
+    script,
+    JSON.stringify([
+      [{ type: 'tool_call', call: { id: 'w', name: 'fs.write', arguments: { path: 'edit.txt', content: 'approved' } } }],
+      [{ type: 'text_delta', text: 'updated' }],
+    ]),
+  );
+  const args = ['--db', db, '--json'];
+  const child = spawn(
+    process.execPath,
+    [cli, 'supervise', 'Change document', '--workspace', dir, '--plan', plan, '--config', config, ...args],
+    { env: { ...process.env, JOYMIND_SCRIPT: script } },
+  );
+  const exit = new Promise<number | null>((resolve) => child.once('close', resolve));
+  let output = '',
+    errors = '';
+  child.stdout.on('data', (chunk: Buffer) => {
+    output += chunk.toString();
+  });
+  child.stderr.on('data', (chunk: Buffer) => {
+    errors += chunk.toString();
+  });
+  try {
+    await expect.poll(() => errors, { timeout: 10000 }).toContain('"type":"merge.pending"');
+    const request = JSON.parse(errors.split('\n').find((line) => line.startsWith('{"type":"merge.pending"'))!);
+    expect(request.rootGoal).toBe('Change document');
+    const graph = JSON.parse((await execute(['runs', 'graph', request.rootId, ...args])).stdout);
+    expect(graph.merges[0].diff).toContain('+approved');
+    await expect(readFile(join(dir, 'edit.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await execute(['runs', 'merge', request.rootId, request.approvalId, '--approve', ...args])).code).toBe(3);
+    const approved = await execute(['runs', 'merge', request.runId, request.approvalId, '--approve', ...args]);
+    expect(approved.code, approved.stderr).toBe(0);
+    expect(await exit, errors).toBe(0);
+    expect(JSON.parse(output).merges[0].state).toBe('applied');
+    expect(await readFile(join(dir, 'edit.txt'), 'utf8')).toBe('approved');
+  } finally {
+    if (child.exitCode === null) child.kill('SIGKILL');
+  }
+});

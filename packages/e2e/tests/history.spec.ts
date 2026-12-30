@@ -2,7 +2,7 @@ import { createServer } from 'node:http';
 import { mkdtemp, mkdir, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 import { electron } from './entry.js';
 import { defaultAgent } from '@joymind/core';
 import { createJoymindRuntime } from '@joymind/runtime';
@@ -602,5 +602,135 @@ test('verify a static page in isolated Chromium, expand details and attach the c
     }
   } finally {
     await app.close();
+  }
+});
+
+const proposeNote = [
+  { type: 'tool_call', call: { id: 'w', name: 'fs.write', arguments: { path: 'note.txt', content: 'edited draft' } } },
+];
+const mergedAnswer = [{ type: 'text_delta', text: 'change complete' }];
+async function graphEdit(win: Page, goal: string) {
+  await win.getByRole('button', { name: 'Super Agent', exact: true }).click();
+  await win.getByRole('button', { name: 'Remove last' }).click();
+  await win.getByLabel('Task objective t1').fill('Edit note.txt');
+  await win.getByLabel('Check t1').selectOption('write');
+  await win.getByLabel('Target t1').fill('note.txt');
+  await win.getByLabel('Goal', { exact: true }).fill(goal);
+  await win.getByRole('button', { name: 'Start graph' }).click();
+  await expect(win.getByRole('button', { name: 'Review merge' })).toBeVisible();
+}
+
+test('Super Agent runs independent readers, exposes artifacts and preserves failed checks', async () => {
+  const read = (path: string) => [{ type: 'tool_call', delayMs: 1500, call: { id: 'r', name: 'fs.read', arguments: { path } } }];
+  const { dir, launch } = await prepare([
+    read('a.txt'),
+    read('b.txt'),
+    [{ type: 'text_delta', text: 'verified' }],
+    [{ type: 'text_delta', text: 'verified' }],
+  ]);
+  await writeFile(join(dir, 'a.txt'), 'alpha');
+  await writeFile(join(dir, 'b.txt'), 'beta');
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await win.getByRole('button', { name: 'Super Agent', exact: true }).click();
+    await win.getByLabel('Task objective t1').fill('Review alpha');
+    await win.getByLabel('Target t1').fill('a.txt');
+    await win.getByLabel('Task objective t2').fill('Review beta');
+    await win.getByLabel('Check t2').selectOption('contains');
+    await win.getByLabel('Target t2').fill('never returned');
+    await win.getByLabel('Goal', { exact: true }).fill('Independent reports');
+    await win.getByRole('button', { name: 'Start graph' }).click();
+    const graph = win.getByRole('region', { name: 'Task graph' });
+    await expect(graph.locator('.graph-meters')).toContainText('2 / 2');
+    const first = graph.locator('[data-task=t1]');
+    await expect(first.locator('.graph-state')).toHaveText('Passed');
+    await expect(graph.locator('[data-task=t2] .graph-state')).toHaveText('Failed');
+    await first.getByText(/Check results/).click();
+    await first.getByText(/View artifact/).click();
+    await expect(first.locator('pre')).toContainText('verified');
+    await first.getByRole('button', { name: 'Open task' }).click();
+    await expect(win.locator('.run-heading')).toContainText('Review alpha');
+    await win.getByRole('button', { name: 'Back to root' }).click();
+    await expect(graph).toContainText('1/2 passed');
+  } finally {
+    await app.close();
+  }
+});
+test('Super Agent presents the parent, preimage and source before a one-time merge, then detects a competing edit', async () => {
+  const { dir, launch } = await prepare([
+    proposeNote,
+    mergedAnswer,
+    [{ type: 'tool_call', call: { id: 'w2', name: 'fs.write', arguments: { path: 'note.txt', content: 'second edit' } } }],
+  ]);
+  const file = join(dir, 'note.txt');
+  await writeFile(file, 'before');
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await graphEdit(win, 'Improve a note');
+    expect(await readFile(file, 'utf8')).toBe('before');
+    await win.getByRole('button', { name: 'Review merge' }).click();
+    await expect(win.locator('.merge-source')).toContainText('Improve a note');
+    await expect(win.locator('.merge-source')).toContainText('implementer');
+    await expect(win.locator('.approval-card .diff')).toContainText('-before');
+    await expect(win.locator('.approval-card .diff')).toContainText('+edited draft');
+    await expect(win.locator('.approval-card input[type=checkbox]')).toHaveCount(0);
+    await win.getByRole('button', { name: 'Approve merge' }).click();
+    await expect(win.locator('.run-heading .status')).toHaveText('Completed');
+    expect(await readFile(file, 'utf8')).toBe('edited draft');
+    await win.getByRole('button', { name: 'Back to root' }).click();
+    await expect(win.locator('.task-graph')).toContainText('1/1 passed');
+    await graphEdit(win, 'Another update');
+    await win.getByRole('button', { name: 'Review merge' }).click();
+    await writeFile(file, 'editor wins');
+    await win.getByRole('button', { name: 'Approve merge' }).click();
+    await expect(win.locator('.graph-merge')).toContainText('Merge conflict');
+    expect(await readFile(file, 'utf8')).toBe('editor wins');
+  } finally {
+    await app.close();
+  }
+});
+test('Super Agent root cancellation discards pending changes after renderer reload', async () => {
+  const { dir, launch } = await prepare([proposeNote]);
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await graphEdit(win, 'Discard pending draft');
+    await win.reload();
+    await win
+      .getByRole('button', { name: /Discard pending draft/ })
+      .first()
+      .click();
+    await win.getByRole('button', { name: 'Review merge' }).click();
+    await win.getByRole('button', { name: 'Cancel root' }).click();
+    await expect(win.locator('.run-heading .status')).toHaveText('Cancelled');
+    await expect(win.getByRole('button', { name: 'Approve merge' })).toHaveCount(0);
+    await expect(readFile(join(dir, 'note.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await app.close();
+  }
+});
+test('Super Agent resumes after application restart without reusing the old approval', async () => {
+  const { dir, launch } = await prepare([proposeNote]);
+  const app = await launch();
+  try {
+    await graphEdit(await app.firstWindow(), 'Resume existing graph');
+  } finally {
+    await app.close();
+  }
+  const restarted = await launch();
+  try {
+    const win = await restarted.firstWindow();
+    await win
+      .getByRole('button', { name: /Resume existing graph/ })
+      .first()
+      .click();
+    await win.getByRole('button', { name: 'Resume graph' }).click();
+    await expect(win.locator('[data-task=t1] .graph-state')).toHaveText('Failed');
+    await expect(win.getByRole('button', { name: 'Approve merge' })).toHaveCount(0);
+    await expect(readFile(join(dir, 'note.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await restarted.close();
   }
 });

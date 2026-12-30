@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "tasks": [
+    {
+      "id": "edit",
+      "title": "更新说明",
+      "objective": "用 fs.write 将 note.txt 写成 OK 并以换行结束，然后用 fs.read 核对文件并回复 OK。",
+      "agentDefinitionId": "implementer",
+      "writePath": "note.txt",
+      "acceptanceCriteria": ["write:note.txt", "read:note.txt", "evidence:OK"],
+      "budget": { "maxSteps": 4, "maxTokens": 12000, "maxToolCalls": 2, "maxWallTimeSeconds": 300 }
+    }
+  ]
+}

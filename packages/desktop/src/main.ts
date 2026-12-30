@@ -36,6 +36,7 @@ import {
   secretDeleteSchema,
   secretSaveSchema,
   startRunSchema,
+  desktopGraphSchema,
   subscribeSchema,
   unsubscribeSchema,
 } from './contracts.js';
@@ -528,6 +529,16 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
     z.object({ target: historyTargetSchema, revision: z.string().length(64) }).strict(),
     async (_, input) => store.deleteHistory(input.target, input.revision),
   );
+  handle(channels.graph, getRunSchema, async (_, input) => runtime.graph(input.runId));
+  handle(channels.supervise, desktopGraphSchema, async (_, input) => {
+    if (input.model.provider === 'scripted' && !process.env.JOYMIND_SCRIPT)
+      throw Error(
+        activeLocale === 'zh-CN'
+          ? '请为 Super Agent 选择模型或设置 JOYMIND_SCRIPT。'
+          : 'Choose a model or set JOYMIND_SCRIPT for Super Agent.',
+      );
+    return runtime.supervise(input);
+  });
   handle(channels.startRun, startRunSchema, async (_event, input) => {
     if (input.provider === 'ollama') {
       const capabilities = await local.capabilities(input.model);

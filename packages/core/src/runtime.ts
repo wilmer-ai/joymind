@@ -10,6 +10,7 @@ import {
   supervisorSchema,
   zero,
   type GraphState,
+  type MergeView,
   type SuperviseRequest,
 } from './graph.js';
 import { aggregate, childGoal, schedule, type ChildLink } from './scheduler.js';
@@ -40,10 +41,13 @@ import type {
   StartRunRequest,
   ToolDefinition,
   ToolResult,
+  WorkspaceDraft,
+  WorkspaceWrites,
 } from './types.js';
 
 interface ActiveRun {
   tools: ToolRuntime;
+  merge?: { draft: WorkspaceDraft; rootId: string; rootGoal: string; taskId: string; merged: boolean };
   provider?: ModelProvider;
   question?: { requestId: string; question: string };
   agent: StartRunRequest['agent'];
@@ -77,6 +81,7 @@ export interface RuntimeOptions {
   store: RunStore;
   providers: Record<string, ModelProvider>;
   tools: ToolDefinition[];
+  writes?: WorkspaceWrites;
   extraTools?: () => ToolDefinition[];
   extensions?: ExtensionRegistry;
 }
@@ -111,7 +116,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
   }
 
   constructor(private readonly options: RuntimeOptions) {
-    this.tools = new ToolRuntime(options.tools);
+    this.tools = new ToolRuntime(options.tools, options.writes?.lock);
   }
 
   unregisterProvider(id: string) {
@@ -129,7 +134,14 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (!isDeepStrictEqual(this.sanitize({ model, plan, control }), { model, plan, control }))
       throw Error('Remove credentials from supervisor configuration and task descriptions');
     const agent = supervisorAgent();
-    agent.spec.tools.allow = [...control.tools];
+    if (control.writePaths?.length) {
+      if (!this.options.writes || !this.options.store.saveOutput) throw Error('Workspace staging unavailable');
+      if (model.provider === 'ollama') throw Error('Local Ollama is read-only');
+      agent.metadata.name = 'Super Agent';
+      agent.spec.prompt.template +=
+        ' For each explicitly allowed target use agentDefinitionId implementer, writePath and acceptanceCriteria ["write:relative-path"]. Use a different file for each task. Never add fs.write to tools. No alternatives on write tasks.';
+    }
+    agent.spec.tools.allow = [...control.tools, ...(control.writePaths?.length ? ['fs.write'] : [])];
     agent.spec.model = model;
     agent.spec.budget = budget;
     const graph = plan ? compilePlan(plan, control, budget) : { tasks: [], control, planning: zero() };
@@ -148,7 +160,43 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const totals = aggregate(root, state, runs);
       for (const run of runs) run.usage = totals.get(run.id)!;
     }
-    return { root, runs, ...state };
+    const merges: MergeView[] = [];
+    for (const task of state.tasks) {
+      if (!task.spec.writePath || !task.runId) continue;
+      const run = runs.find((r) => r.id === task.runId);
+      if (!run) continue;
+      const view: MergeView = {
+        runId: run.id,
+        taskId: task.spec.id,
+        source: run.agentDefinitionId,
+        path: task.spec.writePath,
+        resource: 'workspace:' + root.workspaceId + ':write',
+        approvalId: '',
+        state: 'unknown',
+      };
+      for (const e of await store.listEvents(run.id)) {
+        const p = e.payload as { name?: string; approvalId: string; expiresAt: string; diff: string; outcome: MergeView['state'] };
+        if (e.type === 'tool.approval_required' && p.name === 'fs.write') {
+          view.approvalId = p.approvalId;
+          view.state = 'pending';
+          if (run.status === 'waiting_for_approval') {
+            view.diff = p.diff;
+            view.expiresAt = p.expiresAt;
+          }
+        }
+        if (e.type === 'approval.approved') view.state = 'approved';
+        if (e.type === 'approval.rejected') view.state = 'rejected';
+        if (e.type === 'tool.completed' && p.name === 'fs.write') view.state = 'applied';
+        if (e.type === 'merge.recovered') view.state = p.outcome;
+        if (e.type === 'workspace.restored') view.state = 'restored';
+      }
+      if (run.status === 'cancelled' && view.state === 'approved') view.state = 'cancelled';
+      if (run.error?.code === 'merge_conflict' || run.error?.code === 'stale_preview') view.state = 'conflict';
+      else if (view.state === 'pending' && run.status !== 'waiting_for_approval') view.state = 'cancelled';
+      else if (view.state === 'approved' && run.status !== 'running') view.state = 'unknown';
+      if (view.approvalId || view.state !== 'unknown') merges.push(view);
+    }
+    return { root, runs, merges, ...state };
   }
 
   async start(request: StartRunRequest): Promise<RunSnapshot> {
@@ -160,8 +208,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async begin(request: StartRunRequest, link?: ChildLink, graph?: GraphState): Promise<RunSnapshot> {
     const agent = agentDefinitionSchema.parse(request.agent);
     restrictPlanning(agent);
-    const extras = agent.metadata.id === 'coding-assistant' ? [...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])] : [];
-    const tools = extras.length ? new ToolRuntime([...this.options.tools, ...extras]) : this.tools;
+    const extras =
+      agent.metadata.id === 'coding-assistant'
+        ? [...(this.options.extraTools?.() ?? []), ...(this.options.extensions?.tools() ?? [])]
+        : [];
+    const tools = extras.length ? new ToolRuntime([...this.options.tools, ...extras], this.options.writes?.lock) : this.tools;
     agent.spec.tools.allow.push(...extras.map((t) => t.name));
     const goal = this.sanitize(request.goal);
     if (!request.goal.trim()) throw new JoymindError({ code: 'configuration_error', message: 'Goal cannot be empty', retryable: false });
@@ -184,6 +235,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const history = existing && !link ? await this.sessionSummary(existing.id) : '';
     const now = new Date().toISOString();
     const id = link?.task.runId ?? randomUUID();
+    const writePath = link?.task.spec.writePath;
+    const draft = writePath ? await this.options.writes?.capture(root, writePath, id) : undefined;
+    if (writePath && !draft) throw Error('Workspace staging unavailable');
     const run: RunSnapshot = {
       id,
       sessionId,
@@ -234,6 +288,9 @@ export class DefaultAgentRuntime implements AgentRuntime {
     if (link?.task.group) return this.get(id);
     this.active.set(id, {
       tools,
+      ...(link && draft
+        ? { merge: { draft, rootId: link.root.id, rootGoal: link.root.goal, taskId: link.task.spec.id, merged: false } }
+        : {}),
       ...(link || graph || extensionProvider || agent.spec.model.provider === 'ollama' ? { provider } : {}),
       agent,
       decisions: [],
@@ -408,8 +465,13 @@ export class DefaultAgentRuntime implements AgentRuntime {
       if (await this.options.store.hasCommand(runId, command.commandId)) return this.get(runId);
       const run = await this.get(runId);
       const active = this.active.get(runId);
+      const mergeDecision =
+        run.mode === 'subagent' &&
+        run.agentDefinitionId === 'implementer' &&
+        (command.type === 'reject' || (command.type === 'approve' && !command.sameFile));
       if (
         run.mode !== 'single' &&
+        !mergeDecision &&
         ((run.parentRunId && run.mode === 'supervisor') ||
           (command.type !== 'cancel' && !(run.mode === 'supervisor' && command.type === 'resume' && run.status === 'interrupted')))
       )
@@ -488,14 +550,29 @@ export class DefaultAgentRuntime implements AgentRuntime {
               if (!owner.executing) this.launchFromActive(runId);
               break;
             }
+            const pending =
+              active?.merge && run.status === 'waiting_for_approval' ? active.approvalByCall.values().next().value : undefined;
+            const pendingApproval = pending ? await this.options.store.getApproval(pending) : undefined;
             await this.commit(
               runId,
               { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: command.reason ?? 'Cancelled by user' },
               [
+                ...(pendingApproval
+                  ? [
+                      {
+                        type: 'approval.invalidated',
+                        actor: 'system' as const,
+                        payload: { approvalId: pendingApproval.id, reason: 'Cancelled' },
+                      },
+                    ]
+                  : []),
                 { type: 'run.cancel_requested', actor: 'user', payload: { commandId: command.commandId } },
                 { type: 'run.cancelled', actor: 'system', payload: { reason: command.reason, settling: active?.executing } },
               ],
               command,
+              pendingApproval
+                ? { ...pendingApproval, decision: 'rejected', reason: 'Cancelled', decidedAt: new Date().toISOString() }
+                : undefined,
             );
             active?.abort.abort();
             active?.wake();
@@ -516,6 +593,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
           const approval = await this.options.store.getApproval(command.approvalId);
           if (approval.runId !== runId || approval.decision !== 'pending')
             throw new JoymindError({ code: 'conflict', message: 'Approval is not pending for this run', retryable: false });
+          if (mergeDecision) {
+            const root = await this.get(run.rootRunId);
+            if (!active?.merge || root.status !== 'running' || this.active.get(root.id)?.abort.signal.aborted)
+              throw Error('Merge no longer pending');
+          }
           const decision = command.type === 'approve' ? 'approved' : 'rejected';
           const reason = command.type === 'reject' ? command.reason : undefined;
           if (!active || active.approvalByCall.get(approval.toolCallId) !== approval.id) throw new Error('Stale approval');
@@ -538,6 +620,11 @@ export class DefaultAgentRuntime implements AgentRuntime {
           if (command.type === 'approve' && active) {
             active.approvalByCall.set(approval.toolCallId, approval.id);
             active.approvedCalls.add(approval.toolCallId);
+          }
+          if (mergeDecision && command.type === 'reject') {
+            await this.fail(runId, new JoymindError({ code: 'merge_rejected', message: 'Merge rejected', retryable: false }));
+            this.clear(runId);
+            break;
           }
           if (command.type === 'reject' && active) {
             active.approvalByCall.delete(approval.toolCallId);
@@ -590,6 +677,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
       )
         continue;
       const toolEvents = await this.recoveryEvents(run.id);
+      const recovery: NewRunEvent[] = [];
       const finished = new Set(
         toolEvents
           .filter((event) => event.type === 'tool.completed' || event.type === 'tool.failed')
@@ -605,6 +693,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
           result: payload.result,
           updatedAt: new Date().toISOString(),
         });
+      }
+      if (run.mode === 'subagent' && run.agentDefinitionId === 'implementer') {
+        this.discardDraft(run.id);
+        const workspace = await this.options.store.getWorkspace(run.workspaceId);
+        for (const e of toolEvents.filter((event) => event.type === 'merge.prepared')) {
+          const { toolCallId, checkpoint } = e.payload as { toolCallId: string; checkpoint: FileCheckpoint };
+          if (finished.has(toolCallId)) continue;
+          const outcome = (await this.options.writes?.reconcile(workspace.rootPath, checkpoint).catch(() => 'conflict')) ?? 'conflict';
+          recovery.push({ type: 'merge.recovered', actor: 'system', payload: { toolCallId, checkpoint, outcome } });
+        }
       }
       for (const event of toolEvents.filter((candidate) => candidate.type === 'tool.started')) {
         const payload = event.payload as { toolCallId: string };
@@ -632,7 +730,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
             retryable: false,
           },
         },
-        [{ type: 'run.interrupted', actor: 'system', payload: {} }],
+        [...recovery, { type: 'run.interrupted', actor: 'system', payload: {} }],
       );
       this.options.store.release?.(run.id);
       recovered.push(await this.get(run.id));
@@ -643,6 +741,7 @@ export class DefaultAgentRuntime implements AgentRuntime {
   private async recoveryEvents(id: string) {
     const needed = new Set([
       'run.started',
+      'merge.prepared',
       'input.requested',
       'message.user',
       'message.assistant.completed',
@@ -776,11 +875,20 @@ export class DefaultAgentRuntime implements AgentRuntime {
     ).unref();
   }
 
+  private discardDraft(id: string) {
+    try {
+      this.options.writes?.discard(id);
+    } catch {
+      /* Refuse to follow a replaced private directory. */
+    }
+  }
+
   private clear(id: string) {
     const active = this.active.get(id);
     if (!active) return;
     clearInterval(active.poll);
     clearTimeout(active.timer);
+    if (active.merge) this.discardDraft(id);
     this.slots.delete(id);
     this.active.delete(id);
     this.options.store.release?.(id);
@@ -799,6 +907,12 @@ export class DefaultAgentRuntime implements AgentRuntime {
     const run = await this.get(id);
     if (isTerminal(run.status) || run.status === 'interrupted') return;
     const events: NewRunEvent[] = [];
+    if (error.code === 'merge_conflict' || (error.code === 'stale_preview' && run.mode === 'subagent'))
+      events.push({ type: 'merge.conflict', actor: 'system', payload: { error } });
+    if (run.mode === 'subagent' && error.code === 'cancelled') {
+      await this.command(id, { type: 'cancel', commandId: randomUUID(), reason: error.message });
+      return;
+    }
     if (run.mode === 'supervisor') {
       if (error.code === 'cancelled') {
         await this.commit(id, { status: 'cancelled', finishedAt: new Date().toISOString(), finishReason: error.message }, [
@@ -809,8 +923,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
       events.push({ type: 'supervisor.intervention', actor: 'system', payload: { error } });
     }
     if (error.code === 'budget_exceeded') events.push({ type: 'budget.exceeded', actor: 'system', payload: { error, usage: run.usage } });
+    const active = this.active.get(id);
+    const pending = active?.merge && run.status === 'waiting_for_approval' ? active.approvalByCall.values().next().value : undefined;
+    const approval = pending ? await this.options.store.getApproval(pending) : undefined;
+    const reject = approval?.decision === 'pending';
+    if (reject) events.push({ type: 'approval.invalidated', actor: 'system', payload: { approvalId: approval.id, reason: error.code } });
     events.push({ type: 'run.failed', actor: 'system', payload: { error } });
-    await this.commit(id, { status: 'failed', finishedAt: new Date().toISOString(), finishReason: error.message, error }, events);
+    const finishedAt = new Date().toISOString();
+    await this.commit(id, { status: 'failed', finishedAt, finishReason: error.message, error }, events, undefined,
+      reject ? { ...approval, decision: 'rejected', reason: error.code, decidedAt: finishedAt } : undefined,
+    );
   }
 
   private launchFromActive(runId: string): void {
@@ -1185,7 +1307,15 @@ export class DefaultAgentRuntime implements AgentRuntime {
       const definition = active.tools.get(call.name);
       if (
         !agent.spec.tools.allow.includes(call.name) ||
-        (run.mode === 'subagent' && definition.risk !== 'read') ||
+        (run.mode === 'subagent' &&
+          definition.risk !== 'read' &&
+          !(
+            call.name === 'fs.write' &&
+            definition.risk === 'write' &&
+            active.merge &&
+            !active.merge.merged &&
+            (call.arguments as { path?: string } | null)?.path === active.merge.draft.path
+          )) ||
         ['network', 'external'].includes(definition.risk) ||
         definition.capabilities.some((c) => /^(network|external)(:|$)/.test(c))
       ) {
@@ -1200,16 +1330,30 @@ export class DefaultAgentRuntime implements AgentRuntime {
           retryable: false,
         });
       }
-      const context = { workspacePath: workspace.rootPath, signal: active.abort.signal };
+      const merge = call.name === 'fs.write' ? active.merge : undefined;
+      // Stop a queued or prepared merge immediately, even before the scheduler
+      // reaches the child in its next cancellation pass.
+      const owner = merge && this.active.get(merge.rootId);
+      if (merge && !owner) throw Error('Supervisor unavailable');
+      const signal = owner ? AbortSignal.any([owner.abort.signal, active.abort.signal]) : active.abort.signal;
+      signal.throwIfAborted();
+      const context = { workspacePath: workspace.rootPath, signal, ...(merge ? { draft: merge.draft } : {}) };
       const preview: unknown = await definition.preview?.(definition.inputSchema.parse(call.arguments), context);
       const target =
         call.name === 'fs.write' && typeof preview === 'object' && preview && 'resolved' in preview && typeof preview.resolved === 'string'
           ? preview.resolved
           : '';
+      if (merge) {
+        if (!isDeepStrictEqual(preview, this.sanitize(preview)))
+          throw new JoymindError({ code: 'permission_denied', message: 'Cannot merge a redacted diff', retryable: false });
+        merge.draft.stage(call.arguments, preview);
+      }
       const bound = active.previews.get(call.id);
       const stale =
         approved &&
         (!bound || bound.version !== definition.version || bound.expires <= Date.now() || !isDeepStrictEqual(bound.preview, preview));
+      if (stale && merge)
+        throw new JoymindError({ code: 'merge_conflict', message: 'Merge preview changed or expired', retryable: false });
       if (stale) {
         active.grantRequests.delete(call.id);
         active.approvalByCall.delete(call.id);
@@ -1288,6 +1432,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
               arguments: this.sanitize(call.arguments),
               risk: definition.risk,
               source: agent.metadata.id,
+              ...(merge
+                ? {
+                    merge: {
+                      rootId: merge.rootId,
+                      rootGoal: merge.rootGoal,
+                      taskId: merge.taskId,
+                      resource: 'workspace:' + run.workspaceId + ':write',
+                    },
+                  }
+                : {}),
               toolVersion: definition.version,
               preview,
               expiresAt,
@@ -1296,6 +1450,22 @@ export class DefaultAgentRuntime implements AgentRuntime {
             },
           },
         ]);
+        if (merge)
+          await this.commit(merge.rootId, {}, [
+            {
+              type: 'supervisor.merge_requested',
+              actor: 'system',
+              causationId: runId,
+              payload: {
+                runId,
+                taskId: merge.taskId,
+                source: agent.metadata.id,
+                path: merge.draft.path,
+                approvalId: newApproval.id,
+                expiresAt,
+              },
+            },
+          ]);
         return true;
       }
       this.checkBudget(await this.get(runId), 'tool');
@@ -1341,9 +1511,19 @@ export class DefaultAgentRuntime implements AgentRuntime {
             onOutput,
             checkpoint: async (point, original) => {
               const store = this.options.store;
-              if (!store.saveOutput || this.sanitize(original) !== original || this.sanitize(point.path) !== point.path) return;
+              if (!store.saveOutput || this.sanitize(original) !== original || this.sanitize(point.path) !== point.path) {
+                if (merge) throw Error('Merge requires a restorable checkpoint');
+                return;
+              }
               const artifact = await store.saveOutput(runId, 'checkpoint/' + call.id, original);
               checkpoint = { ...point, artifactId: artifact.id };
+              if (merge) {
+                const persisted = await this.commit(runId, {}, [
+                  { type: 'merge.prepared', actor: 'system', payload: { toolCallId: call.id, checkpoint } },
+                ]);
+                if (!persisted.length) throw Error('Merge cancelled');
+                signal.throwIfAborted();
+              }
             },
             expectedPreview: preview,
             ...(approved && bound ? { validUntil: bound.expires } : rule === 'file-grant' ? { validUntil: grantUntil } : {}),
@@ -1405,6 +1585,16 @@ export class DefaultAgentRuntime implements AgentRuntime {
         createdAt: now,
         updatedAt: new Date().toISOString(),
       });
+      if (merge) {
+        if (result.status !== 'success')
+          throw new JoymindError({
+            code: result.error?.code === 'stale_preview' ? 'merge_conflict' : (result.error?.code ?? 'merge_failed'),
+            message: result.error?.message ?? 'Merge failed',
+            retryable: false,
+          });
+        merge.merged = true;
+        this.discardDraft(runId);
+      }
       active.approvalByCall.delete(call.id);
       active.permissionAssessments.delete(call.id);
       active.messages.push({

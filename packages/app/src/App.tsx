@@ -12,6 +12,7 @@ import type { ApprovalView, ToolView } from './run-view';
 import { appReducer, initialAppState } from './state';
 import type { RunState } from './state';
 import { Clarification, PlanEditor, ProjectFiles, ReviewPanel, type Execution, type Reference } from './Workflow';
+import { newDraft, GraphEditor, graphInput, TaskGraph } from './Supervisor';
 import { SettingsDialog } from './SettingsDialog';
 
 const terminalStatuses: RunStatus[] = ['completed', 'failed', 'cancelled'];
@@ -71,7 +72,20 @@ function ApprovalCard({
       </div>
       <p className="muted">{t.approvalHint}</p>
       <p className="small">{approval.details}</p>
-      {approval.name === 'fs.write' && (
+      {approval.merge && (
+        <section className="merge-source">
+          <b>{locale === 'zh-CN' ? '根目标' : 'Root goal'}</b> · {approval.merge.rootGoal}
+          <p>
+            {approval.merge.rootId.slice(0, 8)} → {approval.merge.taskId} · implementer
+          </p>
+          <p>
+            {locale === 'zh-CN'
+              ? '此差异来自隔离草稿，批准后才写入工作区。'
+              : 'This diff is staged. Only this merge will modify the workspace.'}
+          </p>
+        </section>
+      )}
+      {approval.name === 'fs.write' && !approval.merge && (
         <label>
           <input type="checkbox" checked={sameFile} onChange={(e) => setSameFile(e.target.checked)} />
           {locale === 'en-US' ? 'Allow this file for 5 minutes in this run' : '本任务内 5 分钟允许写入同一文件'}
@@ -118,7 +132,7 @@ function ApprovalCard({
               disabled={disabled}
               onClick={() => onCommand({ commandId: newCommandId(), type: 'approve', approvalId: approval.id, sameFile })}
             >
-              {t.approve}
+              {approval.merge ? (locale === 'zh-CN' ? '批准合并' : 'Approve merge') : t.approve}
             </button>
           </>
         ) : (
@@ -298,7 +312,7 @@ function RunDetails({
           <h2>{snapshot.goal}</h2>
         </div>
         <div className="run-controls">
-          {['running', 'waiting_for_approval', 'waiting_for_input'].includes(snapshot.status) && (
+          {snapshot.mode === 'single' && ['running', 'waiting_for_approval', 'waiting_for_input'].includes(snapshot.status) && (
             <button
               className="button secondary"
               type="button"
@@ -308,7 +322,7 @@ function RunDetails({
               {t.pause}
             </button>
           )}
-          {['paused', 'interrupted'].includes(snapshot.status) && (
+          {snapshot.mode === 'single' && ['paused', 'interrupted'].includes(snapshot.status) && (
             <button
               className="button primary"
               type="button"
@@ -318,7 +332,7 @@ function RunDetails({
               {t.resume}
             </button>
           )}
-          {!terminalStatuses.includes(snapshot.status) && (
+          {snapshot.mode === 'single' && !terminalStatuses.includes(snapshot.status) && (
             <button
               className="button ghost danger-text"
               type="button"
@@ -453,9 +467,21 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
   const [referenceVersion, setReferenceVersion] = useState(0);
   const local = form.provider === 'ollama';
   const [detected, setDetected] = useState('');
-  const planning = !local && !custom && agent === 'planner';
-  useEffect(() => setReference(undefined), [form.workspacePath]);
-  useEffect(()=>{setExtras({});setDelegated(false)},[form.workspacePath,sessionId]);
+  const [multi, setMulti] = useState(false);
+  const [draft, setDraft] = useState(newDraft);
+  const supervised = multi && !local && !custom && !sessionId;
+  const planning = !supervised && !local && !custom && agent === 'planner';
+  useEffect(() => {
+    setReference(undefined);
+    setDraft(newDraft());
+  }, [form.workspacePath]);
+  useEffect(() => {
+    if (sessionId || local || custom) setMulti(false);
+  }, [sessionId, local, custom]);
+  useEffect(() => {
+    setExtras({});
+    setDelegated(false);
+  }, [form.workspacePath, sessionId]);
   const [startingGoal, setStartingGoal] = useState('');
   const starting = startingGoal.length > 0;
   const [selecting, setSelecting] = useState(false);
@@ -677,35 +703,50 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
       setGlobalError(zh ? '本地模型仅支持只读审查' : 'Local models are read-only');
       return;
     }
-    if (starting || responsesOnly || !goal || !form.model.trim() || (!execution && reference === null)) return;
+    if (starting || responsesOnly || !goal || !form.model.trim() || (!execution && !supervised && reference === null)) return;
     if (needsConfiguration) {
       setGlobalError(t.setupHint);
       setSettingsOpen(true);
       return;
     }
-    if (!planning && !execution && form.permissionMode === 'autonomous' && !delegated) return;
+    if (!planning && !supervised && !execution && form.permissionMode === 'autonomous' && !delegated) return;
     setDelegated(false);
     setStartingGoal(goal);
     setGlobalError('');
     try {
-      const snapshot = await bridge.startRun({
-        ...form,
-        ...(!execution?extras:{}),
-        agent: execution ? 'coding-assistant' : custom?'reviewer':agent,
-        budget,
-        permissionMode: execution || planning || custom ? 'ask' : form.permissionMode,
-        delegated: !planning && !execution && !custom && delegated,
-        ...(execution ? { sessionId: execution.session, plan: { id: execution.id, scope: execution.scope, criteria: execution.criteria } }
-          : { ...(sessionId ? { sessionId } : {}), ...(reference ? { reference } : {}) }),
-        workspacePath: root,
-        goal,
-        model: form.model.trim(),
-      });
+      const snapshot =
+        supervised && !execution
+          ? await bridge.supervise({
+              ...graphInput(draft, budget),
+              budget,
+              workspacePath: root,
+              goal,
+              model: { provider: form.provider, model: form.model.trim() },
+            })
+          : await bridge.startRun({
+              ...form,
+              ...(!execution ? extras : {}),
+              agent: execution ? 'coding-assistant' : custom ? 'reviewer' : agent,
+              budget,
+              permissionMode: execution || planning || custom ? 'ask' : form.permissionMode,
+              delegated: !planning && !execution && !custom && delegated,
+              ...(execution
+                ? { sessionId: execution.session, plan: { id: execution.id, scope: execution.scope, criteria: execution.criteria } }
+                : { ...(sessionId ? { sessionId } : {}), ...(reference ? { reference } : {}) }),
+              workspacePath: root,
+              goal,
+              model: form.model.trim(),
+            });
       dispatch({ type: 'snapshot', snapshot });
       if (folder && folder !== snapshot.workspaceId) setFolder(snapshot.workspaceId);
       dispatch({ type: 'select', runId: snapshot.id });
       if (!execution) {
-        setExtras({});refreshLibrary(v=>v+1);
+        if (supervised) {
+          setMulti(false);
+          setDraft(newDraft());
+        }
+        setExtras({});
+        refreshLibrary((v) => v + 1);
         setForm((previous) => (previous.goal === form.goal ? { ...previous, goal: '' } : previous));
         if (reference) { setReference(undefined); setReferenceVersion(n => n + 1); }
       } else {
@@ -728,18 +769,18 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
     }
   }
 
-  async function sendCommand(command: RunCommand) {
-    if (!state.selectedRunId || pendingCommand) return;
-    setPendingCommand({ runId: state.selectedRunId, type: command.type });
+  async function sendCommand(command: RunCommand, runId = state.selectedRunId) {
+    if (!runId || pendingCommand) return;
+    setPendingCommand({ runId, type: command.type });
     try {
-      const snapshot = await bridge.command(state.selectedRunId, command);
+      const snapshot = await bridge.command(runId, command);
       if (command.type === 'resume') setReconnect((v) => v + 1);
       dispatch({ type: 'snapshot', snapshot });
       setGlobalError('');
     } catch (cause) {
       setGlobalError(errorMessage(cause, t.operationFailed));
       try {
-        dispatch({ type: 'snapshot', snapshot: await bridge.getRun(state.selectedRunId) });
+        dispatch({ type: 'snapshot', snapshot: await bridge.getRun(runId) });
       } catch {
         /* The next selection retries the stream. */
       }
@@ -915,7 +956,7 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             <span className="eyebrow">{t.newRun}</span>
             <button
               type="button"
-              disabled={local || custom}
+              disabled={local || custom || supervised}
               className="button secondary plan-toggle"
               aria-pressed={planning}
               onClick={() => {
@@ -925,19 +966,32 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             >
               {t.workflow.planOnly}
             </button>
+            <button
+              type="button"
+              className="button secondary plan-toggle"
+              disabled={local || custom || !!sessionId}
+              aria-pressed={supervised}
+              onClick={() => {
+                setMulti(!supervised);
+                setDelegated(false);
+                setAgent('coding-assistant');
+              }}
+            >
+              Super Agent
+            </button>
             <span className="privacy-label">{definition.name}</span>
           </div>
           <details className="run-config">
             <summary>
-              Agent · {agent} · {budget.maxSteps} {t.steps} · {budget.maxTokens} {t.tokens} · {budget.maxWallTimeSeconds}s ·{' '}
-              {zh ? '配置与预览' : 'Configure & preview'}
+              Agent · {supervised ? 'Supervisor' : agent} · {budget.maxSteps} {t.steps} · {budget.maxTokens} {t.tokens} ·{' '}
+              {budget.maxWallTimeSeconds}s · {zh ? '配置与预览' : 'Configure & preview'}
             </summary>
             <div className="budget-fields">
               <label>
                 Agent
                 <select
                   aria-label="Agent"
-                  disabled={local || custom}
+                  disabled={local || custom || supervised}
                   value={custom ? 'reviewer' : agent}
                   onChange={(e) => setAgent(e.target.value as typeof agent)}
                 >
@@ -970,7 +1024,11 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 sessionId || (zh ? '新会话' : 'New session'),
                 form.provider,
                 form.model,
-                agent !== 'coding-assistant' ? 'fs.read · fs.list · fs.search' : form.permissionMode,
+                supervised
+                  ? 'Super Agent · Ask'
+                  : agent !== 'coding-assistant'
+                    ? 'fs.read · fs.list · fs.search'
+                    : form.permissionMode,
               ].join(' / ')}
             </p>
           </details>
@@ -1042,8 +1100,8 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                 <span>{t.permissionMode}</span>
                 <select
                   aria-label={t.permissionMode}
-                  disabled={planning || local || custom}
-                  value={planning ? 'ask' : form.permissionMode}
+                  disabled={supervised || planning || local || custom}
+                  value={supervised || planning ? 'ask' : form.permissionMode}
                   onChange={(event) => {
                     setDelegated(false);
                     setForm((previous) => ({ ...previous, permissionMode: event.target.value as Preferences['permissionMode'] }));
@@ -1056,10 +1114,12 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
                   ))}
                 </select>
               </label>
-              <span className="muted small">{planning ? t.workflow.planModeHint : t.permissionHints[form.permissionMode]}</span>
+              <span className="muted small">
+                {supervised ? t.permissionHints.ask : planning ? t.workflow.planModeHint : t.permissionHints[form.permissionMode]}
+              </span>
             </div>
           </div>
-          {!planning && form.permissionMode === 'autonomous' && (
+          {!supervised && !planning && form.permissionMode === 'autonomous' && (
             <label className="notice autonomous-notice">
               <input type="checkbox" checked={delegated} onChange={(e) => setDelegated(e.target.checked)} />
               {t.autonomousWarning}
@@ -1073,42 +1133,48 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               </button>
             </div>
           )}
-          <WorkspaceTools
-            key={'tools:' + form.workspacePath + ':' + libraryEpoch}
-            root={form.workspacePath.trim()}
-            bridge={bridge}
-            zh={zh}
-            local={local}
-            draft={{ goal: form.goal, budget, agent, permissionMode: planning || custom ? 'ask' : form.permissionMode }}
-            extras={extras}
-            change={(next) => {
-              if (next.pack || next.extensionProvider) {
-                setAgent('reviewer');
-                setDelegated(false);
-                setForm((f) => ({
-                  ...f,
-                  permissionMode: 'ask',
-                  ...(next.extensionProvider ? { provider: 'scripted', model: scriptedDefinition.defaultModel } : {}),
-                }));
-              }
-              setExtras(next);
-            }}
-            apply={(t) => {
-              setExtras({});
-              setAgent(local ? 'reviewer' : t.agent);
-              setBudget(t.budget);
-              setDelegated(false);
-              setForm((f) => ({ ...f, goal: t.goal, permissionMode: local || t.agent === 'planner' ? 'ask' : t.permissionMode }));
-              goalInputRef.current?.focus();
-            }}
-          />
-          <ProjectFiles
-            key={form.workspacePath + ':' + referenceVersion}
-            root={form.workspacePath.trim()}
-            bridge={bridge}
-            zh={zh}
-            change={setReference}
-          />
+          {supervised ? (
+            <GraphEditor value={draft} change={setDraft} budget={budget} />
+          ) : (
+            <>
+              <WorkspaceTools
+                key={'tools:' + form.workspacePath + ':' + libraryEpoch}
+                root={form.workspacePath.trim()}
+                bridge={bridge}
+                zh={zh}
+                local={local}
+                draft={{ goal: form.goal, budget, agent, permissionMode: planning || custom ? 'ask' : form.permissionMode }}
+                extras={extras}
+                change={(next) => {
+                  if (next.pack || next.extensionProvider) {
+                    setAgent('reviewer');
+                    setDelegated(false);
+                    setForm((f) => ({
+                      ...f,
+                      permissionMode: 'ask',
+                      ...(next.extensionProvider ? { provider: 'scripted', model: scriptedDefinition.defaultModel } : {}),
+                    }));
+                  }
+                  setExtras(next);
+                }}
+                apply={(t) => {
+                  setExtras({});
+                  setAgent(local ? 'reviewer' : t.agent);
+                  setBudget(t.budget);
+                  setDelegated(false);
+                  setForm((f) => ({ ...f, goal: t.goal, permissionMode: local || t.agent === 'planner' ? 'ask' : t.permissionMode }));
+                  goalInputRef.current?.focus();
+                }}
+              />
+              <ProjectFiles
+                key={form.workspacePath + ':' + referenceVersion}
+                root={form.workspacePath.trim()}
+                bridge={bridge}
+                zh={zh}
+                change={setReference}
+              />
+            </>
+          )}
           <label className="goal-field">
             <span>{t.goal}</span>
             <textarea
@@ -1137,14 +1203,14 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               disabled={
                 responsesOnly ||
                 starting ||
-                reference === null ||
-                (!planning && form.permissionMode === 'autonomous' && !delegated) ||
+                (!supervised && reference === null) ||
+                (!supervised && !planning && form.permissionMode === 'autonomous' && !delegated) ||
                 !form.workspacePath.trim() ||
                 !form.goal.trim() ||
                 !form.model.trim()
               }
             >
-              {starting ? t.starting : planning ? t.workflow.createPlan : t.start}
+              {starting ? t.starting : supervised ? (zh ? '启动任务图' : 'Start graph') : planning ? t.workflow.createPlan : t.start}
             </button>
           </div>
         </form>
@@ -1178,9 +1244,11 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
         )}
         {!starting && selectedRun?.snapshot && (
           <div className="history-actions">
-            <button className="button secondary" onClick={() => chooseSession(selectedRun.snapshot!.sessionId)}>
-              {zh ? '继续此会话' : 'Continue session'}
-            </button>
+            {selectedRun.snapshot.mode === 'single' && (
+              <button className="button secondary" onClick={() => chooseSession(selectedRun.snapshot!.sessionId)}>
+                {zh ? '继续此会话' : 'Continue session'}
+              </button>
+            )}
             <button
               className="button ghost"
               onClick={() =>
@@ -1194,9 +1262,21 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
             </button>
             <button
               className="button ghost danger-text"
-              onClick={() => void previewDelete({ kind: 'run', id: selectedRun.snapshot!.id })}
+              onClick={() =>
+                void previewDelete(
+                  selectedRun.snapshot!.mode === 'single'
+                    ? { kind: 'run', id: selectedRun.snapshot!.id }
+                    : { kind: 'session', id: selectedRun.snapshot!.sessionId },
+                )
+              }
             >
-              {zh ? '删除任务记录' : 'Delete run'}
+              {selectedRun.snapshot.mode === 'single'
+                ? zh
+                  ? '删除任务记录'
+                  : 'Delete run'
+                : zh
+                  ? '删除整张任务图'
+                  : 'Delete entire graph'}
             </button>
             {(selectedRun.events[0]?.seq ?? 0) > 1 && (
               <button
@@ -1212,6 +1292,17 @@ function WorkspaceApp({ bridge }: { bridge: JoymindBridge }) {
               </button>
             )}
           </div>
+        )}
+        {!starting && selectedRun?.snapshot && selectedRun.snapshot.mode !== 'single' && (
+          <TaskGraph
+            key={'graph:' + selectedRun.snapshot.id}
+            bridge={bridge}
+            selected={selectedRun.snapshot}
+            select={selectRun}
+            busy={!!pendingCommand}
+            artifact={(id) => <ArtifactButton id={id} />}
+            control={(type) => void sendCommand({ type, commandId: newCommandId() }, selectedRun.snapshot!.rootRunId)}
+          />
         )}
         {!starting && selectedRun?.snapshot && (
           <RunWorkflow
@@ -1319,16 +1410,39 @@ function RunWorkflow({ run, zh, bridge, busy, submit, command }: {
   submit: (execution: Execution) => void; command: (cmd: RunCommand) => void;
 }) {
   const snapshot = run.snapshot!;
-  const request = run.events.findLast(e => e.type === 'input.requested')?.payload as { requestId:string; question:string } | undefined;
-  const result = run.events.findLast(e => e.type === 'run.completed')?.payload as { content:string } | undefined;
-  return <>
-    {run.events.some(e=>e.type==='tools.invalidated')&&<p className="notice">{zh?'此任务的 MCP 工具已失效。请重新确认服务和工具后新建任务。':'An MCP tool is no longer available for this run. Confirm the server and tools before starting a new task.'}</p>}
-    {snapshot.status === 'waiting_for_input' && request &&
-      <Clarification key={request.requestId} zh={zh} question={request.question} busy={busy}
-        submit={answer => command({ type: 'answer', commandId: newCommandId(), requestId: request.requestId, answer })} />}
-    {snapshot.agentDefinitionId === 'planner' && snapshot.status === 'completed' && result &&
-      <PlanEditor zh={zh} proposal={result.content}
-        submit={(text,scope,criteria) => submit({ id: snapshot.id, session: snapshot.sessionId, text, scope, criteria })} />}
-    {terminalStatuses.includes(snapshot.status) && <ReviewPanel id={snapshot.id} bridge={bridge} zh={zh} />}
-  </>;
+  const request = run.events.findLast((e) => e.type === 'input.requested')?.payload as
+    { requestId: string; question: string } | undefined;
+  const result = run.events.findLast((e) => e.type === 'run.completed')?.payload as { content: string } | undefined;
+  return (
+    <>
+      {run.events.some((e) => e.type === 'tools.invalidated') && (
+        <p className="notice">
+          {zh
+            ? '此任务的 MCP 工具已失效。请重新确认服务和工具后新建任务。'
+            : 'An MCP tool is no longer available for this run. Confirm the server and tools before starting a new task.'}
+        </p>
+      )}
+      {snapshot.status === 'waiting_for_input' && request && (
+        <Clarification
+          key={request.requestId}
+          zh={zh}
+          question={request.question}
+          busy={busy}
+          submit={(answer) => command({ type: 'answer', commandId: newCommandId(), requestId: request.requestId, answer })}
+        />
+      )}
+      {snapshot.agentDefinitionId === 'planner' && snapshot.status === 'completed' && result && (
+        <PlanEditor
+          zh={zh}
+          proposal={result.content}
+          submit={(text, scope, criteria) => submit({ id: snapshot.id, session: snapshot.sessionId, text, scope, criteria })}
+        />
+      )}
+      {snapshot.mode !== 'supervisor' &&
+        (terminalStatuses.includes(snapshot.status) ||
+          (snapshot.status === 'interrupted' && snapshot.agentDefinitionId === 'implementer')) && (
+          <ReviewPanel id={snapshot.id} bridge={bridge} zh={zh} />
+        )}
+    </>
+  );
 }

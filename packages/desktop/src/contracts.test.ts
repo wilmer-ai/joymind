@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   commandSchema,
+  desktopGraphSchema,
   mcpSchema,
   connectionTestSchema,
   preferencesInputSchema,
@@ -106,4 +107,20 @@ it('does not allow extension selections to inherit write authority or override a
     { pack: { ...selection, permissions: ['execute'] } },
   ])
     expect(() => startRunSchema.parse({ ...input, ...change })).toThrow();
+});
+
+it('accepts only explicit host-authorized graph inputs on desktop IPC', () => {
+  const base = { workspacePath: '.', goal: 'Review', model: { provider: 'scripted', model: 'demo' } };
+  expect(desktopGraphSchema.parse(base).limits.providerConcurrency).toBe(2);
+  for (const unsafe of [
+    { permissionMode: 'autonomous' },
+    { writePaths: ['doc.txt'] },
+    { tools: ['fs.write'] },
+    { sessionId: 'old' },
+    { model: { provider: 'ext.example', model: 'demo' } },
+    { allowedArtifactIds: [] },
+    { limits: { maxDepth: 9 } },
+  ]) {
+    expect(() => desktopGraphSchema.parse({ ...base, ...unsafe })).toThrow();
+  }
 });

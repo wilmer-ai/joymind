@@ -141,6 +141,8 @@ contextBridge.exposeInMainWorld('joymind', {
   historyPreview: (target: unknown) => ipcRenderer.invoke('joymind:history:preview', target) as Promise<unknown>,
   historyDelete: (target: unknown, revision: string) =>
     ipcRenderer.invoke('joymind:history:delete', { target, revision }) as Promise<unknown>,
+  supervise: (input: unknown) => ipcRenderer.invoke('joymind:graph:start', input) as Promise<RunSnapshot>,
+  graph: (runId: string) => ipcRenderer.invoke('joymind:graph:get', { runId }) as Promise<unknown>,
   startRun: (input: StartRunInput): Promise<RunSnapshot> => ipcRenderer.invoke('joymind:run:start', input) as Promise<RunSnapshot>,
   getRun: (runId: string): Promise<RunSnapshot> => ipcRenderer.invoke('joymind:run:get', { runId }) as Promise<RunSnapshot>,
   listRuns: (input: {

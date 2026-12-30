@@ -2,6 +2,6 @@
   "name": "@joymind/tools", "version": "0.5.0-rc.1", "type": "module",
   "exports": { ".": { "types": "./dist/index.d.ts", "default": "./dist/index.js" } },
   "scripts": { "build": "tsc -p tsconfig.json", "typecheck": "tsc -p tsconfig.json --noEmit", "test": "vitest run --exclude=dist/** --exclude=node_modules/**" },
-  "dependencies": { "@joymind/core": "workspace:*", "diff": "latest", "ignore": "7.0.14", "zod": "latest" },
-  "devDependencies": { "@types/diff": "latest" }
+  "dependencies": { "@joymind/core": "workspace:*", "better-sqlite3": "latest", "diff": "latest", "ignore": "7.0.14", "zod": "latest" },
+  "devDependencies": { "@types/better-sqlite3": "latest", "@types/diff": "latest" }
 }

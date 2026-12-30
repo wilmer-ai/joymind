@@ -13,7 +13,7 @@ import {
   type ScriptedResponse,
 } from '@joymind/providers';
 import { SqliteRunStore } from '@joymind/storage';
-import { McpServer, createBuiltinTools } from '@joymind/tools';
+import { McpServer, createBuiltinTools, workspaceWrites } from '@joymind/tools';
 
 export interface JoymindRuntimeOptions {
   dbPath?: string;
@@ -66,9 +66,16 @@ export async function createJoymindRuntime(options: JoymindRuntimeOptions = {}) 
     });
   }
   const mcp = new McpServer();
-  const extensions=new Extensions(store);
-  const runtime = new DefaultAgentRuntime({ store, providers, extensions, tools: createBuiltinTools(), extraTools: () => mcp.snapshot() });
-  extensions.onInvalidated=(token)=>runtime.invalidateTools(token);
+  const extensions = new Extensions(store);
+  const runtime = new DefaultAgentRuntime({
+    store,
+    providers,
+    extensions,
+    writes: workspaceWrites,
+    tools: createBuiltinTools(),
+    extraTools: () => mcp.snapshot(),
+  });
+  extensions.onInvalidated = (token) => runtime.invalidateTools(token);
   mcp.onInvalidated = (version, tool) => runtime.invalidateTools(version, tool);
   for (const key of protectedKeys) runtime.protectCredential(key);
   if (options.recover === true) await runtime.recoverInterrupted();

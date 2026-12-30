@@ -1,0 +1,5 @@
+[
+  [{ "type": "tool_call", "call": { "id": "write", "name": "fs.write", "arguments": { "path": "note.txt", "content": "OK\n" } } }],
+  [{ "type": "tool_call", "call": { "id": "read", "name": "fs.read", "arguments": { "path": "note.txt" } } }],
+  [{ "type": "text_delta", "text": "OK" }]
+]

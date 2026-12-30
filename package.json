@@ -14,6 +14,7 @@
     "test": "pnpm build && pnpm -r --if-present test",
     "test:e2e": "pnpm build && pnpm --filter @joymind/e2e test",
     "eval": "pnpm --filter @joymind/evals eval",
+    "eval:supervisor": "pnpm --filter @joymind/evals exec tsx src/supervisor.ts",
     "eval:readonly": "pnpm --filter @joymind/evals exec tsx src/readonly.ts",
     "acceptance:ollama": "pnpm --filter @joymind/evals exec tsx src/local-model.ts",
     "acceptance:check": "pnpm --filter @joymind/evals exec tsx src/acceptance.ts",
