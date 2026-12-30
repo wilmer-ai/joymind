@@ -227,6 +227,12 @@ N09 本机项目分析中，单 Agent 与两个子任务均正确引用两个清
 
 首次桌面联调发现任务树和详情使用了相同的 React 键，切换视图时可能重复显示。分开键后重跑五个新增端到端场景通过。另在检查点落库与文件替换之间注入根取消，确保子任务立即停止。合并回归包含 10 个用例。
 
+**远程验收**　[bb5d1da](https://github.com/wilmer-ai/joymind/commit/bb5d1da690ce3ac1933d0a72595f381310ffc613) 的 [Windows CI](https://github.com/wilmer-ai/joymind/actions/runs/52660290211) 和 [macOS Intel CI](https://github.com/wilmer-ai/joymind/actions/runs/52660290136) 各通过 240 项单元及集成测试，端到端各两轮 27/27。两平台评测归档校验通过，结果与本机相同。[Windows 安装验收](https://github.com/wilmer-ai/joymind/actions/runs/52660290090)通过未签名 NSIS 全新安装、离线 CLI、重启、历史和产物保留、升级及卸载。转录中 25 次候选版启动、旧版和升级后各 2 次，安装器及应用哈希一致。
+
+按 SPEC 21.1 在常规开发机按阈值验收。另记录托管机 P95 波动。Windows 两轮确认耗时为 179、134 ms，安装版为 141 ms。macOS Intel 两轮首次反馈与确认分别为 263、695 ms，第二轮冷启动 8236 ms、事件可见 565 ms。部分观测超过开发机目标，不能据此宣称所有机器达标。
+
+三项工作流日志均提示四个 v4 Action 目标运行时已弃用。将检出、pnpm、Node 环境准备和归档组件更新到使用 Node.js 24 的发行版，按完整提交 ID 固定。项目测试保持 Node.js 22 和 pnpm 11.22.0，不调整测试或性能门槛。
+
 **本机对照**　以下是相同文件与固定计划的三次读任务样本。各项按单 Agent / Super Agent 顺序排列。耗时为中位数，模拟每轮等待 30 ms。按每百万输入、输出 Token 分别 1 和 2 美元估算。
 
 | 场景 | Token | 估算美元 | 耗时 ms | 选择建议 |
