@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   commandSchema,
   desktopGraphSchema,
+  listRunsSchema,
   mcpSchema,
   connectionTestSchema,
   preferencesInputSchema,
@@ -11,6 +12,13 @@ import {
 } from './contracts.js';
 
 describe('desktop IPC schemas', () => {
+  it('bounds task history queries and accepts only known statuses', () => {
+    const page = { offset: 0, limit: 20 };
+    expect(listRunsSchema.parse({ ...page, status: 'waiting_for_input', query: '  测试  ' }).query).toBe('测试');
+    expect(() => listRunsSchema.parse({ ...page, status: 'unknown' })).toThrow();
+    expect(() => listRunsSchema.parse({ ...page, query: 'x'.repeat(201) })).toThrow();
+  });
+
   it('binds a confirmed plan to a session and requires fresh approvals', () => {
     const base = { workspacePath: '.', goal: 'Plan', provider: 'scripted', model: 'test', permissionMode: 'ask' };
     const plan = { id: 'e97135e2-66e7-4f1c-bd3f-97b3d52bbc5b', scope: 'docs', criteria: 'tested' };

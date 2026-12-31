@@ -11,6 +11,7 @@
   "dependencies": {
     "@joymind/core": "workspace:*",
     "dompurify": "^3.4.17",
+    "lucide-react": "^1.96.0",
     "marked": "^18.2.0",
     "react": "latest",
     "react-dom": "latest"

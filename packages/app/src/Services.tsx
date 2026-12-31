@@ -1,3 +1,4 @@
+import { Activity } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { RunSnapshot } from '@joymind/core';
 import type { BackgroundState, JoymindBridge, LocalModel, ServerConfig, ServerStatus, TaskNotice } from './bridge';
@@ -308,7 +309,7 @@ export function BackgroundTasks({ bridge, openRun }: { bridge: JoymindBridge; op
           setVisible(true);
         }}
       >
-        {zh ? '后台任务' : 'Background tasks'}
+        <Activity size={16} />{zh ? '后台任务' : 'Background tasks'}
         {notice && <span className="task-dot" />}
       </button>
       {notice && (

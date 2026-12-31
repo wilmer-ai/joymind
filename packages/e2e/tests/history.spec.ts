@@ -801,3 +801,112 @@ test('turn a successful task into a bounded template, reload, preview presets an
     await app.close();
   }
 });
+
+test('desktop composer fits scaled windows and history filters remain independent of the selected task', async () => {
+  const { dir, launch } = await prepare([]);
+  const runtime = await createJoymindRuntime({ dbPath: join(dir, 'db') });
+  const goals = ['梳理当前项目还有哪些待完成的任务', '检查登录模块的异常处理', '更新本地开发文档', '分析构建失败原因', '补充工作区相关测试'];
+  try {
+    const ws = await runtime.store.createWorkspace(dir);
+    const session = await runtime.store.createSession(ws.id, goals[0]!);
+    for (const [index, goal] of goals.entries()) {
+      const id = crypto.randomUUID();
+      const date = new Date();
+      date.setHours(15 - index, 12 + index * 8, 0, 0);
+      if (index > 2) date.setDate(date.getDate() - 1);
+      const createdAt = date.toISOString();
+      await runtime.store.createRun({
+        id, rootRunId: id, workspaceId: ws.id, sessionId: session.id, goal, createdAt, updatedAt: createdAt,
+        agentDefinitionId: 'coding-assistant', mode: 'single', permissionMode: 'ask', version: 0,
+        status: index === 3 ? 'failed' : 'completed', budget: defaultAgent.spec.budget,
+        usage: { steps: 1, toolCalls: 0, inputTokens: 5, outputTokens: 10 },
+      });
+    }
+  } finally {
+    await runtime.close();
+  }
+  const app = await launch();
+  try {
+    const win = await app.firstWindow();
+    await expect(win.locator('.history-item')).toHaveCount(goals.length);
+    await win.locator('.top-language select').selectOption('zh-CN');
+    const goal = win.getByLabel('目标', { exact: true });
+    await win.locator('#workspace-path').fill('C:\\Coding\\EditorProjects\\markion');
+    await win.getByLabel('权限审批模式', { exact: true }).selectOption('autonomous');
+    const confirm = win.locator('.autonomous-notice input');
+    await expect(confirm).toBeVisible();
+    async function checkLayout() {
+      const result = await win.evaluate(() => {
+        const bounds = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+        const notice = bounds('.autonomous-notice');
+        const checkbox = bounds('.autonomous-notice input');
+        const copy = bounds('.autonomous-notice span');
+        const textFits = [...document.querySelectorAll<HTMLSelectElement>('.composer-fields select, .sidebar select')].every(select => {
+          const css = getComputedStyle(select);
+          // Chromium reports "normal" for native selects. Measure the actual translated label in the same font.
+          const probe = document.createElement('span');
+          probe.style.cssText = 'position:fixed;visibility:hidden;white-space:nowrap;';
+          probe.style.font = css.font;
+          probe.textContent = select.selectedOptions[0]!.label;
+          document.body.append(probe);
+          const height = probe.offsetHeight;
+          probe.remove();
+          return height > 0 && height + parseFloat(css.paddingTop) + parseFloat(css.paddingBottom) <= select.clientHeight + 1;
+        });
+        return {
+          checkbox: checkbox.width <= 18 && checkbox.height <= 18 && checkbox.width >= 14,
+          contained: checkbox.left >= notice.left && checkbox.right < copy.left && copy.right <= notice.right
+            && copy.bottom <= notice.bottom && checkbox.bottom <= notice.bottom && notice.bottom < bounds('.composer-actions').top,
+          textFits,
+          overflow: ['html', '.main-content', '.sidebar', '.composer', '.history-list'].filter(selector => {
+            const pane = document.querySelector(selector)!;
+            return pane.scrollWidth > pane.clientWidth + 1;
+          }),
+        };
+      });
+      expect(result).toEqual({ checkbox: true, contained: true, textFits: true, overflow: [] });
+    }
+    await win.screenshot({ path: test.info().outputPath('workspace.png') });
+    await checkLayout();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setSize(900, 650));
+    await expect.poll(() => win.evaluate(() => innerWidth)).toBeLessThanOrEqual(900);
+    await checkLayout();
+    await expect(win.locator('.start-button')).toBeInViewport();
+    await win.screenshot({ path: test.info().outputPath('compact.png') });
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1.25));
+    await expect.poll(() => win.evaluate(() => innerWidth)).toBeLessThanOrEqual(720);
+    await checkLayout();
+    await win.locator('.top-language select').selectOption('en-US');
+    await checkLayout();
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.setZoomFactor(1));
+    await win.locator('.top-language select').selectOption('zh-CN');
+    await win.getByRole('button', { name: /梳理项目结构/ }).click();
+    await expect(goal).toBeFocused();
+    await expect(goal).toHaveValue(/检查当前项目的结构/);
+    await expect(win.locator('.start-button')).toBeDisabled();
+    await confirm.check();
+    await expect(win.locator('.start-button')).toBeEnabled();
+    await win.getByRole('button', { name: '收起侧栏' }).click();
+    await expect(win.locator('.sidebar')).toBeHidden();
+    await win.keyboard.press('ControlOrMeta+k');
+    const search = win.getByRole('searchbox');
+    await expect(search).toBeFocused();
+    await search.fill('构建');
+    await expect(win.locator('.history-item')).toHaveCount(1);
+    await win.locator('.history-item').click();
+    await expect(win.locator('.run-heading h2')).toHaveText(goals[3]!);
+    await win.getByLabel('状态', { exact: true }).selectOption('completed');
+    await expect(win.getByText('未找到匹配的任务')).toBeVisible();
+    await win.getByRole('button', { name: '清除搜索和状态' }).click();
+    await expect(win.locator('.history-item')).toHaveCount(goals.length);
+    await win.getByRole('button', { name: '本地统计' }).click();
+    await expect(win.locator('.stats-grid dd').first()).toHaveText('5');
+    await win.keyboard.press('Escape');
+    await win.getByRole('button', { name: '新会话', exact: true }).click();
+    await expect(goal).toHaveValue('');
+    await expect(goal).toBeFocused();
+    await expect(confirm).not.toBeChecked();
+  } finally {
+    await app.close();
+  }
+});

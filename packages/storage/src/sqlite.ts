@@ -447,16 +447,35 @@ export class SqliteRunStore implements RunStore {
     return [...current,...recent].map(toRun);
   }
 
-  async listPage(limit: number, offset: number, sessionId?: string, workspaceId?: string) {
-    const rows = sessionId
-      ? this.db
-          .prepare('SELECT * FROM runs WHERE session_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
-          .all(sessionId, limit, offset)
-      : workspaceId
-        ? this.db
-            .prepare('SELECT * FROM runs WHERE workspace_id=? ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?')
-            .all(workspaceId, limit, offset)
-        : this.db.prepare('SELECT * FROM runs ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?').all(limit, offset);
+  async listPage(
+    limit: number,
+    offset: number,
+    sessionId?: string,
+    workspaceId?: string,
+    filters: { status?: RunSnapshot['status'] | undefined; query?: string | undefined } = {},
+  ) {
+    const { status, query } = filters;
+    const conditions: string[] = [];
+    const params: string[] = [];
+    if (sessionId) {
+      conditions.push('session_id = ?');
+      params.push(sessionId);
+    }
+    if (workspaceId) {
+      conditions.push('workspace_id = ?');
+      params.push(workspaceId);
+    }
+    if (status) {
+      conditions.push('status = ?');
+      params.push(status);
+    }
+    if (query) {
+      conditions.push('(instr(lower(goal), lower(?)) OR instr(lower(id), lower(?)))');
+      params.push(query, query);
+    }
+    const where = conditions.length ? 'WHERE ' + conditions.join(' AND ') : '';
+    const rows = this.db.prepare(`SELECT * FROM runs ${where} ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`)
+      .all(...params, limit, offset);
     return (rows as RunRow[]).map(toRun);
   }
 

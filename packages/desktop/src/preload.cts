@@ -151,6 +151,8 @@ contextBridge.exposeInMainWorld('joymind', {
     offset: number;
     sessionId?: string;
     workspaceId?: string;
+    query?: string;
+    status?: RunSnapshot['status'];
   }): Promise<{ runs: RunSnapshot[]; hasMore: boolean }> =>
     ipcRenderer.invoke('joymind:run:list', input) as Promise<{ runs: RunSnapshot[]; hasMore: boolean }>,
   command: (runId: string, command: RunCommand): Promise<RunSnapshot> =>

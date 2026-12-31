@@ -77,6 +77,16 @@ describe('appReducer', () => {
     expect(state.history[0]?.status).toBe('completed');
     expect(state.historyHasMore).toBe(false);
   });
+
+  it('筛选之外的任务继续更新详情，不改变历史分页', () => {
+    const visible = { ...snapshot, id: 'visible' };
+    const page = appReducer(initialAppState, { type: 'history', runs: [visible], hasMore: true, append: false });
+    const selected = appReducer(page, { type: 'snapshot', snapshot });
+    const updated = appReducer(selected, { type: 'event', event: event(1, 'run.completed') });
+    expect(updated.history).toEqual([visible]);
+    expect(updated.runs[snapshot.id]?.snapshot?.status).toBe('completed');
+    expect(updated.historyHasMore).toBe(true);
+  });
 });
 
 it('batch replay never regresses a completed run when older pages arrive', () => {

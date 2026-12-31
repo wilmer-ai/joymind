@@ -1,4 +1,4 @@
-import { templateScopeSchema, supervisorSchema, selectionSchema, budgetSchema, permissionModeSchema } from '@joymind/core';
+import { templateScopeSchema, supervisorSchema, selectionSchema, budgetSchema, permissionModeSchema, runStatuses } from '@joymind/core';
 import { providerIdSchema } from '@joymind/providers';
 import { z } from 'zod';
 import { serverSchema } from '@joymind/runtime';
@@ -163,6 +163,8 @@ export const listRunsSchema = z
   .object({
     workspaceId: runIdSchema.optional(),
     sessionId: runIdSchema.optional(),
+    query: z.string().trim().max(200).optional(),
+    status: z.enum(runStatuses).optional(),
     limit: z.number().int().min(1).max(50),
     offset: z.number().int().min(0).max(100_000),
   })

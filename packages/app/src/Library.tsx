@@ -1,3 +1,4 @@
+import { ChevronDown, LibraryBig } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { starterTemplates, templateTools, templateParameters, renderTemplate } from '@joymind/core/library';
 import type { Library, LibraryRequest, TaskTemplate, PagePreview, PageInput, Selection } from '@joymind/core';
@@ -324,15 +325,19 @@ export function WorkspaceTools(props: ToolsProps) {
   return (
     <details className="workspace-library library">
       <summary>
-        {[
-          zh ? '模板、记忆与网页验证' : 'Templates, memory & page checks',
-          pack?.name,
-          extensionProvider?.name,
-          memoryRevision && (zh ? '已附加记忆' : 'Memory attached'),
-          pageId && (zh ? '已附加网页' : 'Page attached'),
-        ]
-          .filter(Boolean)
-          .join(' · ')}
+        <LibraryBig size={15} />
+        <span>
+          {[
+            zh ? '模板、记忆与网页验证' : 'Templates, memory & page checks',
+            pack?.name,
+            extensionProvider?.name,
+            memoryRevision && (zh ? '已附加记忆' : 'Memory attached'),
+            pageId && (zh ? '已附加网页' : 'Page attached'),
+          ]
+            .filter(Boolean)
+            .join(' · ')}
+        </span>
+        <ChevronDown className="fold-icon" size={13} />
       </summary>
       {error && <p role="alert">{error}</p>}
       {!root && <p>{zh ? '请先选择工作区。' : 'Choose a workspace first.'}</p>}

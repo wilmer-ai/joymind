@@ -1,3 +1,4 @@
+import { ChevronDown, Paperclip } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { ProjectPreview, RunReview } from '@joymind/core';
 import { errorMessage, type JoymindBridge, type StartRunInput } from './bridge';
@@ -50,12 +51,16 @@ export function ProjectFiles({ zh, bridge, root, change }: Shared & { root: stri
   return (
     <details className="project-files">
       <summary>
-        {w.references} ·{' '}
-        {preview
-          ? preview.files.length + ' / ≈ ' + preview.tokens + ' tokens'
-          : sources.length || instructions
-            ? w.previewRequired
-            : w.optional}
+        <Paperclip size={15} />
+        <span>
+          {w.references}
+          {preview
+            ? ' · ' + preview.files.length + ' / ≈ ' + preview.tokens + ' tokens'
+            : sources.length || instructions
+              ? ' · ' + w.previewRequired
+              : null}
+        </span>
+        <ChevronDown className="fold-icon" size={13} />
       </summary>
       <div className="workflow-grid">
         <p>{w.referenceHint}</p>

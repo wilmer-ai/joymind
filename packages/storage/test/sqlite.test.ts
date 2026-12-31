@@ -28,6 +28,24 @@ describe('SqliteRunStore persistence', () => {
     return store;
   }
 
+  it('searches literal goals and run IDs before paging within the selected history scope', async () => {
+    const db = openStore();
+    const ws = await db.createWorkspace('/work');
+    const session = await db.createSession(ws.id, 'Tests');
+    const other = await db.createSession(ws.id, 'Docs');
+    for (const [index, goal] of ['测试 API 100%_ok', '测试 API', 'Docs', '测试 API'].entries()) {
+      const base = createRunFixture(index === 3 ? other.id : session.id, ws.id, 'run-' + index);
+      await db.createRun({ ...base, goal, status: index === 1 ? 'failed' : 'completed' });
+    }
+    const search = { query: '测试 api' };
+    expect((await db.listPage(1, 1, session.id, ws.id, search)).map(r => r.id)).toEqual(['run-0']);
+    expect((await db.listPage(10, 0, undefined, ws.id, { ...search, status: 'completed' })).map(r => r.id))
+      .toEqual(['run-3', 'run-0']);
+    expect(await db.listPage(10, 0, session.id, 'missing', search)).toEqual([]);
+    expect(await db.listPage(10, 0, session.id, ws.id, { query: '%_' })).toHaveLength(1);
+    expect(await db.listPage(10, 0, session.id, ws.id, { query: 'RUN-2' })).toMatchObject([{ goal: 'Docs' }]);
+  });
+
   it('rolls back the new session, owner and run if startup cannot commit its first event', async () => {
     const db = openStore();
     const workspace = await db.createWorkspace('/work');

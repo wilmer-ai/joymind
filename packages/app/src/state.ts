@@ -41,11 +41,9 @@ const eventStatuses: Record<string, RunStatus> = {
 };
 
 function mergeHistory(history: RunSnapshot[], snapshot: RunSnapshot): RunSnapshot[] {
-  const exists = history.some((run) => run.id === snapshot.id);
-  const next = exists
-    ? history.map((run) => (run.id === snapshot.id && run.version <= snapshot.version ? snapshot : run))
-    : [...history, snapshot];
-  return next.sort((left, right) => right.createdAt.localeCompare(left.createdAt));
+  // Only the query owns membership and pagination. A selected or background
+  // run can receive events even when it is outside the current filter.
+  return history.map(run => run.id === snapshot.id && run.version <= snapshot.version ? snapshot : run);
 }
 
 function snapshotFromEvent(snapshot: RunSnapshot, event: RunEvent): RunSnapshot {

@@ -10,6 +10,7 @@
 | diff@9.0.0 | BSD-3-Clause |
 | dompurify@3.4.17 | (MPL-2.0 OR Apache-2.0) |
 | ignore@7.0.14 | MIT |
+| lucide-react@1.96.0 | ISC |
 | marked@18.2.0 | MIT |
 | node-addon-api@8.9.2 | MIT |
 | react-dom@19.3.1 | MIT |

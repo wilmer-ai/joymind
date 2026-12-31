@@ -160,7 +160,14 @@ export interface JoymindBridge {
   historyDelete(target: HistoryTarget, revision: string): Promise<HistoryPreview>;
   startRun(input: StartRunInput): Promise<RunSnapshot>;
   getRun(runId: string): Promise<RunSnapshot>;
-  listRuns(input: { limit: number; offset: number; sessionId?: string; workspaceId?: string }): Promise<RunHistoryPage>;
+  listRuns(input: {
+    limit: number;
+    offset: number;
+    sessionId?: string;
+    workspaceId?: string;
+    query?: string;
+    status?: RunSnapshot['status'];
+  }): Promise<RunHistoryPage>;
   command(runId: string, command: RunCommand): Promise<RunSnapshot>;
   getCatalog(): Promise<ProviderDefinition[]>;
   selectWorkspace(): Promise<{ path: string | null }>;

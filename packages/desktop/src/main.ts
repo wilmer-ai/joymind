@@ -650,7 +650,8 @@ function registerIpc(runtimeContext: JoymindRuntimeContext, secretStore: Provide
   });
   handle(channels.getRun, getRunSchema, async (_event, input) => runtimeContext.runtime.get(input.runId));
   handle(channels.listRuns, listRunsSchema, async (_event, input) => {
-    const runs = await store.listPage(input.limit + 1, input.offset, input.sessionId, input.workspaceId);
+    const { limit, offset, sessionId, workspaceId, ...filters } = input;
+    const runs = await store.listPage(limit + 1, offset, sessionId, workspaceId, filters);
     return { runs: runs.slice(0, input.limit), hasMore: runs.length > input.limit };
   });
   handle(channels.command, commandSchema, async (_event, input) =>
